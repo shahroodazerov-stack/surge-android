@@ -1,6 +1,8 @@
-# Surge iOS & Android Ports
+# Surge XT Android (and iOS) Port
 
-This is an unofficial iOS & Android Port of Surge XT. Since Surge is built on JUCE, it has very good compatibility with mobile platforms and required a few tweaks to get it working properly on touch screens.
+This repository is a fork of [vicwomg/surge-ios-android](https://github.com/vicwomg/surge-ios-android) rebased onto current upstream Surge XT, with a touch-first Android build and an on-screen piano built for players without a MIDI keyboard.
+
+Since Surge XT is built on JUCE, it has very good compatibility with mobile platforms and required a few tweaks to get it working properly on touch screens.
 
 **Please note** I am not affililated with the Surge Synth Team in any way. Surge XT's GPLv3 licensing prohibits distribution in any kind of App Store or Google Play Store.
 
@@ -19,14 +21,16 @@ Beyond that, there were some quality of life enhancements:
 - zoom -/+, and "fit to screen" to cram the extensive UI in smaller screens (iPad/Tablets are usable best-fit, Phones need scrolling)
 - Fix some issues rendering the Virtual Keyboard
 - Keep screen on while app is running
+- Touch-first Perform view: full-screen patch browser, macros, envelopes, filter, FX toggles and voice limit
+- Large on-screen multi-touch piano docked in Perform view (open by default, toggle with **Keys**): per-finger notes, glissando drags, velocity from touch height, pitch-bend and mod wheels, octave shift and sustain hold - no MIDI keyboard required
 
 For devs:
 **iOS Build Instructions:** Xcode build instructions are included in the original documentation below. The `.ipa` file can be generated with `create_ipa_build.sh`.
-**Android Build Instructions:** See [Building for Android](#building-for-android).
+**Android Build Instructions:** See [Building for Android](#building-for-android). Prebuilt APKs are attached to the [Releases](https://github.com/shahroodazerov-stack/surge-android/releases) page when available, or built from the `android` branch.
 
 Installation:
 
-Go to the releases section of this repo: [Latest Release](https://github.com/vicwomg/surge-ios-android/releases/latest)
+Go to the releases section of this repo: [Latest Release](https://github.com/shahroodazerov-stack/surge-android/releases/latest)
 
 - iOS: installing the .ipa to a device requres signing it with a personal developer account, 3rd-party signing service, or sideloading methods (altstore, sidestore)
 - Android: installing the .apk is straightforward. Download to the device and click to install
@@ -285,7 +289,7 @@ directory as the Android Studio project, not the repository root.
 To get started on a fresh clone:
 
 1. Install Android Studio.
-2. In Android Studio's SDK Manager, install Android SDK Platform 36.1, CMake, and NDK `28.2.13676358`.
+2. In Android Studio's SDK Manager, install Android SDK Platform 36, CMake 3.22.1, and NDK `28.2.13676358`.
 3. Make sure Java 21 is available. The Gradle project includes a daemon toolchain configuration for Java 21, but Android Studio can also provide a compatible JDK.
 4. Run `git submodule update --init --recursive` from the repository root.
 5. Open `android/` in Android Studio and let Gradle sync.
@@ -315,7 +319,12 @@ android/app/build/outputs/apk/release/app-release.apk
 The Android project builds the `surge-xt_Standalone` CMake target for `arm64-v8a` only. During the Gradle build,
 `resources/data` is staged into generated Android assets and stamped with a content hash, so you do not need to copy
 factory presets into `android/app/src/main/assets` by hand. On first launch, and whenever the asset stamp changes, the app
-extracts the bundled Surge data into its private app files directory.
+extracts the bundled Surge data into its private app files directory. Android builds use the vendored PUC-Rio Lua 5.2
+backend (`-DSURGE_LUA_IMPL=puc`) because LuaJIT does not support Android.
+
+Typical host requirements: JDK 21, Android SDK Platform 36, build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1, and
+`ANDROID_HOME` pointing at the SDK. If the host JVM prints container cgroup warnings that confuse AGP's `jlink --version`
+probe, build with `JAVA_TOOL_OPTIONS="-Xlog:os+container=off"`.
 
 The release build is currently configured for local testing and debug signing. For distribution outside a local device or
 emulator install, replace that with a real Android signing configuration.
