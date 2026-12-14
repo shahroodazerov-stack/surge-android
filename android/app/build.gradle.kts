@@ -73,15 +73,11 @@ val stageSurgeAssets by tasks.registering(StageSurgeAssetsTask::class) {
 }
 
 android {
-    namespace = "org.vicwomg.surge_xt"
-    compileSdk {
-        version = release(36) {
-            minorApiLevel = 1
-        }
-    }
+    namespace = "com.shahroodazerov.surgext"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "org.vicwomg.surge_xt"
+        applicationId = "com.shahroodazerov.surgext"
         minSdk = 29
         targetSdk = 36
         versionCode = 1

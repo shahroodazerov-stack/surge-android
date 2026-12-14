@@ -413,10 +413,12 @@ PerformanceView::PerformanceView(EditorGetter getter)
         saveDialog.open();
     };
     favButton.onClick = [this]() { toggleFavorite(); };
+    keysButton.setTitle("Show or hide the on-screen keyboard");
+    keysButton.onClick = [this]() { setKeyboardOpen(!keyboardOpen); };
 
     for (juce::Button *b : std::initializer_list<juce::Button *>{
              &exitButton, &randomButton, &prevButton, &nextButton, &favButton,
-             &saveButton, &optionsButton, &helpButton})
+             &saveButton, &optionsButton, &helpButton, &keysButton})
     {
         b->setTriggeredOnMouseDown(true);
         addAndMakeVisible(*b);
@@ -669,13 +671,52 @@ PerformanceView::PerformanceView(EditorGetter getter)
         macros.push_back(std::move(c));
     }
 
+    // --- Touch keyboard: routes straight into the processor's UI-to-audio MIDI queue
+    keyboard.onNoteOn = [this](int note, float velocity) {
+        if (auto ed = getEditor ? getEditor() : nullptr)
+            ed->processor.midiKeyboardState.noteOn(1, note, velocity);
+    };
+    keyboard.onNoteOff = [this](int note) {
+        if (auto ed = getEditor ? getEditor() : nullptr)
+            ed->processor.midiKeyboardState.noteOff(1, note, 0.f);
+    };
+    keyboard.onPitchBend = [this](int bend) {
+        if (auto ed = getEditor ? getEditor() : nullptr)
+            ed->processor.midiFromGUI.push(
+                SurgeSynthProcessor::midiR(SurgeSynthProcessor::midiR::PITCHWHEEL, bend));
+    };
+    keyboard.onModWheel = [this](int mod) {
+        if (auto ed = getEditor ? getEditor() : nullptr)
+            ed->processor.midiFromGUI.push(
+                SurgeSynthProcessor::midiR(SurgeSynthProcessor::midiR::MODWHEEL, mod));
+    };
+    keyboard.onSustain = [this](bool on) {
+        if (auto ed = getEditor ? getEditor() : nullptr)
+            ed->processor.midiFromGUI.push(SurgeSynthProcessor::midiR(
+                SurgeSynthProcessor::midiR::SUSPEDAL, on ? 127 : 0));
+    };
+    addAndMakeVisible(keyboard);
+    setKeyboardOpen(keyboardOpen);
+
     setWantsKeyboardFocus(false);
 }
 
 PerformanceView::~PerformanceView()
 {
     stopTimer();
+    keyboard.releaseAllNotes();
     setLookAndFeel(nullptr);
+}
+
+void PerformanceView::setKeyboardOpen(bool open)
+{
+    if (!open)
+        keyboard.releaseAllNotes();
+    keyboardOpen = open;
+    keyboard.setVisible(open);
+    keysButton.setButtonText(open ? "Hide Keys" : "Keys");
+    resized();
+    repaint();
 }
 
 SurgeGUIEditor *PerformanceView::getSGE() const
@@ -1146,6 +1187,7 @@ void PerformanceView::resized()
         place(exitButton, 48);
         // Random sits on the left, away from the favorite star
         place(randomButton, 48);
+        place(keysButton, 76);
         place(helpButton, 44, true);
         place(optionsButton, 48, true);
         place(saveButton, 48, true);
@@ -1159,6 +1201,20 @@ void PerformanceView::resized()
         patchNameLabel.setBounds(label);
     }
     r.removeFromTop(gap);
+
+    // --- Touch keyboard docks at the bottom; on short screens it shares the space with the
+    // performance row only so knobs and keys both stay comfortably touchable.
+    keyboard.setVisible(keyboardOpen);
+    bool compactForKeyboard = false;
+    if (keyboardOpen)
+    {
+        int kh = juce::jlimit(148, 264, (int)(r.getHeight() * 0.38f));
+        auto kb = r.removeFromBottom(kh);
+        r.removeFromBottom(gap);
+        keyboard.setBounds(kb);
+        // Below this height the full controls cannot coexist with a playable keyboard
+        compactForKeyboard = r.getHeight() < 380;
+    }
 
     // --- Browser
     juce::Rectangle<int> controls = r;
@@ -1180,9 +1236,11 @@ void PerformanceView::resized()
     // --- Controls: [master | scene] / [amp eg | filter eg] / [macros] / [fx]
     // On short screens the envelopes share a tabbed panel with the macros instead.
     auto h = controls.getHeight();
-    envelopesInOwnRow = h >= 600;
+    envelopesInOwnRow = h >= 600 && !compactForKeyboard;
 
-    auto rowA = controls.removeFromTop((int)(h * (envelopesInOwnRow ? 0.34f : 0.42f)));
+    auto rowA = controls.removeFromTop(compactForKeyboard
+                                           ? h
+                                           : (int)(h * (envelopesInOwnRow ? 0.34f : 0.42f)));
     controls.removeFromTop(gap);
     juce::Rectangle<int> rowEg;
     if (envelopesInOwnRow)
@@ -1191,10 +1249,15 @@ void PerformanceView::resized()
         controls.removeFromTop(gap);
     }
     // FX sits along the bottom, below the macros / envelopes
-    auto rowB = controls.removeFromBottom(
-        juce::jlimit(56, envelopesInOwnRow ? 88 : 96, (int)(h * (envelopesInOwnRow ? 0.13f : 0.18f))));
-    controls.removeFromBottom(gap);
-    auto rowC = controls;
+    juce::Rectangle<int> rowB, rowC;
+    if (!compactForKeyboard)
+    {
+        rowB = controls.removeFromBottom(juce::jlimit(
+            56, envelopesInOwnRow ? 88 : 96,
+            (int)(h * (envelopesInOwnRow ? 0.13f : 0.18f))));
+        controls.removeFromBottom(gap);
+        rowC = controls;
+    }
 
     masterVolume->setBounds(rowA.removeFromLeft(72));
     rowA.removeFromLeft(gap);
@@ -1298,6 +1361,9 @@ void PerformanceView::resized()
     }
 
     fxArea = rowB;
+    fxToggleArea = {};
+    fxBypass->setVisible(!compactForKeyboard);
+    if (!compactForKeyboard)
     {
         auto f = rowB.reduced(8, 6);
         f.removeFromLeft(26); // panel title
@@ -1305,6 +1371,8 @@ void PerformanceView::resized()
         f.removeFromLeft(gap * 2);
         fxToggleArea = f;
 
+        for (auto &t : fxToggles)
+            t->setVisible(true);
         int n = (int)fxToggles.size();
         if (n > 0)
         {
@@ -1338,9 +1406,20 @@ void PerformanceView::resized()
     };
 
     macroArea = rowC;
-    lowerPage->setVisible(!envelopesInOwnRow);
+    lowerPage->setVisible(!envelopesInOwnRow && !compactForKeyboard);
 
-    if (envelopesInOwnRow)
+    if (compactForKeyboard)
+    {
+        hideAll(macros);
+        hideAll(ampEg);
+        hideAll(filterEg);
+        for (auto &t : fxToggles)
+            t->setVisible(false);
+        ampEgArea = {};
+        filterEgArea = {};
+        macroArea = {};
+    }
+    else if (envelopesInOwnRow)
     {
         // Split the envelope row in proportion to the number of knobs in each panel
         auto total = (float)(ampEg.size() + filterEg.size());

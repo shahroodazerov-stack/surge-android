@@ -30,6 +30,7 @@
 #include "PerformancePatchBrowser.h"
 #include "PerformanceIcons.h"
 #include "PerformanceSaveDialog.h"
+#include "TouchKeyboard.h"
 
 class SurgeSynthEditor;
 class SurgeGUIEditor;
@@ -99,6 +100,7 @@ class PerformanceView : public juce::Component, private juce::Timer
 
     // Top bar
     juce::TextButton helpButton{"?"};
+    juce::TextButton keysButton{"Keys"};
     Icons::IconButton exitButton{Icons::IconButton::Expand, "Full UI"};
     Icons::IconButton prevButton{Icons::IconButton::Prev, "Previous Patch"},
         nextButton{Icons::IconButton::Next, "Next Patch"},
@@ -145,6 +147,12 @@ class PerformanceView : public juce::Component, private juce::Timer
     int lowerPageIdx{pageMacros};
     bool envelopesInOwnRow{true};
     std::vector<std::unique_ptr<FxToggle>> fxToggles;
+
+    // On-screen multi-touch piano with pitch/mod wheels. Open by default so the synth
+    // is playable without any MIDI hardware; "Keys" in the top bar docks/undocks it.
+    TouchKeyboard keyboard;
+    bool keyboardOpen{true};
+    void setKeyboardOpen(bool open);
     std::array<int, 16> lastFxTypes{};
     bool fxTypesValid{false};
 
