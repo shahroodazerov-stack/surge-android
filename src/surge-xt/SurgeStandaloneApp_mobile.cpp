@@ -811,8 +811,16 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         {
             if (auto *sge = ed->getSurgeGUIEditor())
             {
+                // Android launches into the touch-first Perform view (with the on-screen
+                // piano) until the user opts out by opening the full editor.
+#if JUCE_ANDROID
+                constexpr int defaultPerformanceMode = 1;
+#else
+                constexpr int defaultPerformanceMode = 0;
+#endif
                 bool on = Surge::Storage::getUserDefaultValue(
-                              &(sge->synth->storage), Surge::Storage::MobilePerformanceMode, 0) != 0;
+                              &(sge->synth->storage), Surge::Storage::MobilePerformanceMode,
+                              defaultPerformanceMode) != 0;
                 if (on)
                     setPerformanceMode(true, /*persist=*/false);
             }
@@ -1094,6 +1102,14 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
                      "volume, scene, filter, envelope, FX and macro controls. Tap the "
                      "two-arrow button at the top left to return to the full editor. If audio "
                      "crackles, lower Voices in the MISC panel."},
+                    {"On-Screen Piano",
+                     "Perform view has a multi-touch piano docked along the bottom, so you can "
+                     "play without a MIDI keyboard. Tap higher on a key for a softer note and "
+                     "lower for a louder one, or slide a finger across the keys to glide. The "
+                     "PITCH and MOD strips are touch wheels; PITCH springs back when released. "
+                     "Use -/+ next to OCT to move the visible range and HOLD to sustain notes. "
+                     "Tap Hide Keys to make room for the FX and macro rows, or Keys to bring "
+                     "the piano back."},
                     {"Perform Mode Patches",
                      "On smaller screens, tap the patch name to open or close the patch browser. "
                      "The dice loads a random patch from the whole library, and the disk button "

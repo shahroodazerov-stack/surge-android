@@ -531,10 +531,17 @@ void TouchKeyboard::paint(juce::Graphics &g)
     drawButton(octaveUpRect, "+", false, baseOctave < 7);
     drawButton(sustainRect, sustain ? "HOLD ON" : "HOLD", sustain);
 
-    g.setColour(Colours::textDim);
-    g.setFont(perfFont(11.f));
-    g.drawText("velocity: tap higher = softer, lower = louder", topStrip.reduced(8.f, 0.f),
-               juce::Justification::centredRight, false);
+    if (topStrip.getRight() > sustainRect.getRight() + 12.f)
+    {
+        auto hint = topStrip.withLeft(sustainRect.getRight() + 10.f).reduced(4.f, 0.f);
+        if (hint.getWidth() > 150.f)
+        {
+            g.setColour(Colours::textDim);
+            g.setFont(perfFont(11.f));
+            g.drawText("tap higher = softer, lower = louder", hint,
+                       juce::Justification::centredRight, false);
+        }
+    }
 
     // Keys
     g.setColour(Colours::panel);
