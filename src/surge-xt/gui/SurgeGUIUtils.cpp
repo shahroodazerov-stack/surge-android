@@ -75,6 +75,10 @@ static bool isStandalone{false};
 void setIsStandalone(bool b) { isStandalone = b; }
 bool getIsStandalone() { return isStandalone; }
 
+static std::atomic<bool> isMultiTouchScrollingActive{false};
+void setIsMultiTouchScrolling(bool b) { isMultiTouchScrollingActive.store(b); }
+bool getIsMultiTouchScrolling() { return isMultiTouchScrollingActive.load(); }
+
 bool allowKeyboardEdits(SurgeStorage *storage)
 {
     if (!storage)
@@ -172,7 +176,7 @@ bool openFileOrFolder(const std::string &f)
     {
         // See this for why we branch out Linux here
         // https://forum.juce.com/t/linux-spaces-in-path-startasprocess-and-process-opendocument/47296
-#if LINUX
+#if LINUX && !defined(__ANDROID__)
         if (vfork() == 0)
         {
             if (execlp("xdg-open", "xdg-open", f.c_str(), (char *)nullptr) < 0)

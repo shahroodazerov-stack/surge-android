@@ -37,6 +37,8 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
+#include <cstdlib>
+#include <fstream>
 
 #include "UserDefaults.h"
 #include "version.h"
@@ -65,6 +67,96 @@ CMRC_DECLARE(surge_common_binary);
 namespace mech = sst::basic_blocks::mechanics;
 
 using namespace std;
+
+#if defined(__ANDROID__)
+namespace
+{
+fs::path getAndroidInternalFilesPath()
+{
+    if (auto *home = std::getenv("HOME"); home && home[0])
+        return fs::path{home};
+
+    return fs::temp_directory_path();
+}
+
+fs::path getAndroidExternalFilesPath()
+{
+    if (auto *extEnv = std::getenv("SURGE_EXTERNAL_DIR"); extEnv && extEnv[0])
+        return fs::path{extEnv};
+
+    return getAndroidInternalFilesPath();
+}
+
+// Before user data moved to app-specific external storage, it lived in internal storage.
+fs::path getAndroidLegacyUserDataPath()
+{
+    return getAndroidInternalFilesPath() / ".Surge Synth Team" / "Surge XT";
+}
+
+/*
+ * One-time copy of user data (patches, MIDI program patches, favorites, settings, ...) from
+ * the legacy internal location to the current one. The legacy copy is left in place.
+ * Settings and the patch database are overwritten, since a launch after upgrading will
+ * already have created fresh empty ones; everything else is only copied if not already
+ * present so nothing created since the upgrade is lost.
+ */
+void migrateLegacyAndroidUserData(const fs::path &target)
+{
+    auto legacy = getAndroidLegacyUserDataPath();
+    auto marker = target / ".migrated-from-internal-storage";
+    std::error_code ec;
+
+    if (!fs::is_directory(legacy, ec) || fs::exists(marker, ec) ||
+        fs::equivalent(legacy, target, ec))
+        return;
+
+    fs::create_directories(target, ec);
+    if (ec)
+        return;
+
+    auto isStateFile = [](const fs::path &rel) {
+        auto s = rel.u8string();
+        return s == "SurgeXTUserDefaults.xml" || s == "SurgePatches.db";
+    };
+
+    // Drop journals belonging to a freshly created database before replacing it
+    if (fs::exists(legacy / "SurgePatches.db", ec))
+        for (auto sfx : {"-wal", "-shm", "-journal"})
+            fs::remove(target / (std::string("SurgePatches.db") + sfx), ec);
+
+    bool ok = true;
+    for (auto it = fs::recursive_directory_iterator(legacy, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+    {
+        std::error_code fec;
+        auto rel = fs::relative(it->path(), legacy, fec);
+        if (fec)
+        {
+            ok = false;
+            continue;
+        }
+        auto dest = target / rel;
+
+        if (it->is_directory(fec))
+            fs::create_directories(dest, fec);
+        else if (it->is_regular_file(fec))
+            fs::copy_file(it->path(), dest,
+                          isStateFile(rel) ? fs::copy_options::overwrite_existing
+                                           : fs::copy_options::skip_existing,
+                          fec);
+        if (fec)
+            ok = false;
+    }
+
+    if (ec)
+        ok = false;
+
+    if (ok)
+        std::ofstream(marker.native()) << "migrated from " << legacy.u8string() << "\n";
+}
+} // namespace
+#endif
+
 
 std::string SurgeStorage::skipPatchLoadDataPathSentinel = "<SKIP-PATCH-SENTINEL>";
 
@@ -180,15 +272,37 @@ SurgeStorage::SurgeStorage(const SurgeStorage::SurgeStorageConfig &config) : oth
     std::string sxt = "Surge XT";
     std::string sxtlower = "surge-xt";
 
+#if defined(__ANDROID__)
+    auto androidFilesPath = getAndroidInternalFilesPath();
+    localAppDataPath = androidFilesPath / ".local" / "share" / "Surge Synth Team" / "Surge XT";
+#else
     // Set up the local app data path for storing app-level config
     localAppDataPath = sst::plugininfra::paths::bestLibrarySharedVendorFolderPathFor(
         "Surge Synth Team", "Surge XT", true);
+#endif
     userDataPath = getOverridenUserPath();
 
     bool isFactoryPortable{false};
     bool isUserPortable{false};
 
-#if MAC
+#if defined(__ANDROID__)
+    if (!hasSuppliedDataPath)
+    {
+        // The APK extraction step places the data in the app's internal files directory under "SurgeXTData".
+        // JuceActivity sets HOME to that directory before native startup; androidFilesPath falls back defensively.
+        datapath = androidFilesPath / "SurgeXTData";
+    }
+    else
+    {
+        datapath = fs::path{suppliedDataPath};
+    }
+
+    if (userDataPath.empty())
+    {
+        userDataPath = getAndroidExternalFilesPath() / sxt;
+        migrateLegacyAndroidUserData(userDataPath);
+    }
+#elif MAC
     if (!hasSuppliedDataPath)
     {
         auto shareddp = sst::plugininfra::paths::bestLibrarySharedFolderPathFor(sxt);
@@ -690,9 +804,32 @@ void SurgeStorage::createUserDirectory()
         }
         catch (const fs::filesystem_error &e)
         {
+#if defined(__ANDROID__)
+            // If the app-specific external directory failed, fall back to internal app storage
+            // so Surge continues to run without error.
+            try
+            {
+                auto fallback = getAndroidInternalFilesPath() / ".Surge Synth Team" / "Surge XT";
+                userDataPath = fallback;
+                initializeUserDataPaths();
+                for (auto &s :
+                     {userDataPath, userDefaultFilePath, userPatchesPath, userWavetablesPath,
+                      userModulatorSettingsPath, userFXPath, userFXChainPath, userWavetablesExportPath,
+                      userWavetableScriptsPath, userSkinsPath, userMidiMappingsPath})
+                    fs::create_directories(s);
+                userDataPathValid = true;
+            }
+            catch (...)
+            {
+                reportError(fmt::format("User directory is non-writable.\n\n{}", e.what()),
+                            "Filesystem Error");
+                userDataPathValid = false;
+            }
+#else
             reportError(fmt::format("User directory is non-writable.\n\n{}", e.what()),
                         "Filesystem Error");
             userDataPathValid = false;
+#endif
         }
     }
 
@@ -1028,8 +1165,17 @@ void SurgeStorage::refresh_patchlist()
         return "";
     };
     std::unordered_set<std::string> favSet, favTruncSet;
+#if defined(__ANDROID__)
+    // Favorites saved before user data moved still point at the old user patch location
+    auto legacyUserPatches = (getAndroidLegacyUserDataPath() / "Patches").u8string();
+    auto currentUserPatches = userPatchesPath.u8string();
+#endif
     for (auto f : favorites)
     {
+#if defined(__ANDROID__)
+        if (legacyUserPatches != currentUserPatches && f.rfind(legacyUserPatches, 0) == 0)
+            f = currentUserPatches + f.substr(legacyUserPatches.size());
+#endif
         favSet.insert(f);
         auto pf = pathToTrunc(f);
         if (!pf.empty())

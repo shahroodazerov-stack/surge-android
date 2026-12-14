@@ -54,6 +54,9 @@ std::string defaultKeyToString(DefaultKey k)
     case MiddleC:
         r = "middleC";
         break;
+    case MPEEnabled:
+        r = "mpeEnabled";
+        break;
     case MPEPitchBendRange:
         r = "mpePitchBendRange";
         break;
@@ -405,6 +408,14 @@ std::string defaultKeyToString(DefaultKey k)
 
     case StartOSCOut:
         r = "startOSCOut";
+        break;
+
+    case MobileScrollPosition:
+        r = "mobileScrollPosition";
+        break;
+
+    case MobilePerformanceMode:
+        r = "mobilePerformanceMode";
         break;
 
     case nKeys:

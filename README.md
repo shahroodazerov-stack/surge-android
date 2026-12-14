@@ -1,3 +1,36 @@
+# Surge iOS & Android Ports
+
+This is an unofficial iOS & Android Port of Surge XT. Since Surge is built on JUCE, it has very good compatibility with mobile platforms and required a few tweaks to get it working properly on touch screens.
+
+**Please note** I am not affililated with the Surge Synth Team in any way. Surge XT's GPLv3 licensing prohibits distribution in any kind of App Store or Google Play Store.
+
+The main work done to make this functional:
+
+- Add iOS/Android handling to the cmake system and incompatible libraries (luajit)
+- Handle factory presets bundling and APK zip extraction of assets for Android
+- Handle persistent storage of user settings and patches to mobile app data paths
+- Expose JUCE audio "Options" button to mobile UI layer
+
+Beyond that, there were some quality of life enhancements:
+
+- Force landscape mode, handle proper zooming to fit screen
+- Allow right-click and sub-menu access via long press
+- Scroll/pan the UI with two-finger swiping
+- zoom -/+, and "fit to screen" to cram the extensive UI in smaller screens (iPad/Tablets are usable best-fit, Phones need scrolling)
+- Fix some issues rendering the Virtual Keyboard
+- Keep screen on while app is running
+
+For devs:
+**iOS Build Instructions:** Xcode build instructions are included in the original documentation below. The `.ipa` file can be generated with `create_ipa_build.sh`.
+**Android Build Instructions:** See [Building for Android](#building-for-android).
+
+Installation:
+
+Go to the releases section of this repo: [Latest Release](https://github.com/vicwomg/surge-ios-android/releases/latest)
+
+- iOS: installing the .ipa to a device requres signing it with a personal developer account, 3rd-party signing service, or sideloading methods (altstore, sidestore)
+- Android: installing the .apk is straightforward. Download to the device and click to install
+
 # Surge XT
 
 **If you are a musician looking to use Surge XT, please download the appropriate binary
@@ -54,6 +87,7 @@ to do a build.
 
 > [!TIP]
 > To only build the VST3, replace the above final command with this:
+
 ```bash
 cmake --build build --config Release --target surge-xt_VST3
 ```
@@ -104,7 +138,7 @@ cmake --build build_vst2 --config Release --target surge-fx_VST --parallel 4
 ```
 
 You will then have VST2 plugins in `build_vst2/surge-xt_artefacts/Release/VST`
-and  `build_vst2/surge-fx_artefacts/Release/VST` respectively. Adjust the number of cores that will be used for building
+and `build_vst2/surge-fx_artefacts/Release/VST` respectively. Adjust the number of cores that will be used for building
 process by modifying the value of `--parallel` argument.
 
 ## Building with support for ASIO
@@ -243,10 +277,97 @@ To build a fat binary on a Mac, simply add the following CMake argument to your 
 -D"CMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 ```
 
+### Building for Android
+
+Surge XT can be compiled as a standalone Android app from the checked-in Android Studio project in `android/`. Open that
+directory as the Android Studio project, not the repository root.
+
+To get started on a fresh clone:
+
+1. Install Android Studio.
+2. In Android Studio's SDK Manager, install Android SDK Platform 36.1, CMake, and NDK `28.2.13676358`.
+3. Make sure Java 21 is available. The Gradle project includes a daemon toolchain configuration for Java 21, but Android Studio can also provide a compatible JDK.
+4. Run `git submodule update --init --recursive` from the repository root.
+5. Open `android/` in Android Studio and let Gradle sync.
+6. Build or run the `app` configuration on an arm64 Android device or arm64 emulator.
+
+To build from the command line, use either the repository helper:
+
+```bash
+./create_apk_build.sh
+```
+
+or run Gradle directly:
+
+```bash
+cd android
+./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease
+```
+
+The APKs are written to:
+
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+android/app/build/outputs/apk/release/app-release.apk
+```
+
+The Android project builds the `surge-xt_Standalone` CMake target for `arm64-v8a` only. During the Gradle build,
+`resources/data` is staged into generated Android assets and stamped with a content hash, so you do not need to copy
+factory presets into `android/app/src/main/assets` by hand. On first launch, and whenever the asset stamp changes, the app
+extracts the bundled Surge data into its private app files directory.
+
+The release build is currently configured for local testing and debug signing. For distribution outside a local device or
+emulator install, replace that with a real Android signing configuration.
+
+### Building for iOS
+
+Surge XT can be compiled as a standalone iOS app. You will need Xcode and an Apple account.
+
+To get started on a fresh clone:
+
+1. Determine your Apple dev id by running `security find-identity -v -p codesigning` it will be listed after your email address in parenthesis.
+2. Create your .env file: `cp .env.example .env`
+3. Edit the .env file with the dev id from step 1.
+4. Run `git submodule update --init --recursive`
+5. Configure the project with CMake for iOS. `cmake -Bbuild_ios -GXcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DSURGE_SKIP_DISTRIBUTION=TRUE`
+6. Open the generated project folder `build_ios` in Xcode
+7. In the top bar, select the `surge-xt_Standalone` target, and choose an iOS Simulator or Device as the deployment target.
+8. Click the `surge-xt_Standalone` target and click "Edit scheme", set the Build Configuration: "Release" (debug will work, but will be slow and garble the audio)
+9. Build with the "play" button
+
+By default, iOS builds bundle the factory data directory (`resources/data`) directly into the `.app` package. To make a slimmer build without bundled factory presets, configure with `-DSURGE_IOS_BUNDLE_FACTORY_DATA=OFF`:
+
+```bash
+cmake -Bbuild_ios -GXcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DSURGE_SKIP_DISTRIBUTION=TRUE -DSURGE_IOS_BUNDLE_FACTORY_DATA=OFF
+```
+
+Slim iOS builds still expose the app's Documents folder through iOS file sharing and the Files app. To add the factory data later, copy the contents of `resources/data` into a `Surge XT` folder in the app's Documents area:
+
+```text
+Surge XT/
+  WHERE TO PLACE USER DATA.txt
+  fx_presets/
+  impulses_factory/
+  impulses_3rdparty/
+  modulator_presets/
+  patches_factory/
+  patches_3rdparty/
+  skins/
+  tuning_library/
+  wavetables/
+  wavetables_3rdparty/
+```
+
+Surge XT uses that Documents `Surge XT` folder when it exists; otherwise it falls back to the bundled `SurgeXTData` folder. The slim IPA build also removes any stale bundled `SurgeXTData` left by an earlier non-slim build.
+A slim build with neither folder can launch, but factory presets and other resources from `resources/data` will be unavailable until you add the Documents folder.
+
+To compile an .ipa file, run `./create_ipa_build.sh`. To compile a slim .ipa file, run `SURGE_IOS_BUNDLE_FACTORY_DATA=OFF ./create_ipa_build.sh`.
+
 ### Building for Raspberry Pi
 
 Surge XT builds natively on 64-bit Raspberry Pi operating systems. Install your compiler
-toolchain and run the standard CMake commands. Surge XT will *not* build on 32-bit Raspberry Pi
+toolchain and run the standard CMake commands. Surge XT will _not_ build on 32-bit Raspberry Pi
 systems, giving an error in Spring Reverb and elsewhere in DSP code. If you would like to work
 on fixing this, see the comment in CMakeLists.txt or drop us a line on our Discord or GitHub.
 
@@ -310,11 +431,11 @@ read the associated README.
 
 You need to install the following:
 
-* Install [Git](https://git-scm.com/downloads)
-* Install [Visual Studio 2017, 2019, or later (version 15.5 or newer)](https://visualstudio.microsoft.com/downloads/)
-     * When installing Visual Studio, make sure to include CLI tools and CMake, which are included in
-  'Optional CLI support' and 'Toolset for desktop' install bundles.
-  This is normally as simple as going to Visual Studio Installer and installing 'Desktop development with C++' from the 'Workloads' tab.
+- Install [Git](https://git-scm.com/downloads)
+- Install [Visual Studio 2017, 2019, or later (version 15.5 or newer)](https://visualstudio.microsoft.com/downloads/)
+  - When installing Visual Studio, make sure to include CLI tools and CMake, which are included in
+    'Optional CLI support' and 'Toolset for desktop' install bundles.
+    This is normally as simple as going to Visual Studio Installer and installing 'Desktop development with C++' from the 'Workloads' tab.
 
 ## macOS
 
@@ -340,7 +461,7 @@ older than 7 or so and clangs after 9 or 10. You will also need to install a set
 sudo apt install build-essential git cmake libcairo-dev libxkbcommon-x11-dev libxkbcommon-dev libxcb-cursor-dev libxcb-keysyms1-dev libxcb-util-dev libxrandr-dev libxinerama-dev libxcursor-dev libasound2-dev libjack-jackd2-dev
 ```
 
-*You can find more info about Surge XT on Linux and other Unix-like distros in [this document](doc/Linux%20and%20Other%20Unix-like%20Distributions.md).*
+_You can find more info about Surge XT on Linux and other Unix-like distros in [this document](doc/Linux%20and%20Other%20Unix-like%20Distributions.md)._
 
 # Continuous Integration
 
@@ -352,5 +473,5 @@ server. We are grateful to Microsoft for providing Azure pipelines for free to t
 
 # References
 
-* Most Surge XT-related conversation happens on the Surge Synthesizer Discord server. You can join via [this link](https://discord.gg/spGANHw).
-* Discussion at [KvR](https://www.kvraudio.com) forum [here](https://www.kvraudio.com/forum/viewtopic.php?f=1&t=511922).
+- Most Surge XT-related conversation happens on the Surge Synthesizer Discord server. You can join via [this link](https://discord.gg/spGANHw).
+- Discussion at [KvR](https://www.kvraudio.com) forum [here](https://www.kvraudio.com/forum/viewtopic.php?f=1&t=511922).

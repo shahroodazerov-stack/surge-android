@@ -101,6 +101,7 @@ enum DefaultKey
     VirtualKeyboardLayout,
     UseSoftwareRenderer,
 
+    MPEEnabled,
     MPEPitchBendRange,
     MPETimbreIsUnipolar,
     PitchSmoothingMode,
@@ -187,6 +188,10 @@ enum DefaultKey
     OSCPortIn,
     OSCPortOut,
     OSCIPOut,
+
+    // Mobile settings
+    MobileScrollPosition,
+    MobilePerformanceMode,
 
     nKeys
 };

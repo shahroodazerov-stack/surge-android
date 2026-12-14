@@ -1,5 +1,57 @@
 # vi:set sw=2 et:
 cmake_minimum_required(VERSION 3.22)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  message(STATUS "Configuring for iOS build...")
+  option(SURGE_IOS_BUNDLE_FACTORY_DATA "Bundle factory data into iOS app packages" ON)
+  set(SURGE_BUILD_TESTRUNNER OFF CACHE BOOL "Build Surge unit test runner" FORCE)
+  set(SURGE_SKIP_VST3 ON CACHE BOOL "Skip VST3 build" FORCE)
+  set(SURGE_XT_BUILD_AUV3 OFF CACHE BOOL "Build Surge XT as an AUv3" FORCE)
+  set(SURGE_SKIP_WERROR ON CACHE BOOL "Skip warnings as errors on iOS" FORCE)
+
+  # Load variables from .env if it exists
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.env")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/.env" env_strings)
+    foreach(env_line ${env_strings})
+      if(env_line MATCHES "^([^#][^=]*)=(.*)$")
+        string(STRIP "${CMAKE_MATCH_1}" env_name)
+        string(STRIP "${CMAKE_MATCH_2}" env_val)
+        set(ENV{${env_name}} "${env_val}")
+      endif()
+    endforeach()
+  endif()
+
+  set(SURGE_IOS_DEV_TEAM "$ENV{SURGE_IOS_DEV_TEAM}" CACHE STRING "Apple Development Team ID for iOS builds")
+  set(CMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${SURGE_IOS_DEV_TEAM}")
+  set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic")
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+  message(STATUS "Configuring for Android build...")
+  set(SURGE_BUILD_TESTRUNNER OFF CACHE BOOL "Build Surge unit test runner" FORCE)
+  set(SURGE_BUILD_FX OFF CACHE BOOL "Build Surge XT Effects plugin" FORCE)
+  set(SURGE_BUILD_CLAP OFF CACHE BOOL "Build Surge XT as a CLAP" FORCE)
+  set(SURGE_SKIP_VST3 ON CACHE BOOL "Skip VST3 build" FORCE)
+  set(SURGE_XT_BUILD_AUV3 OFF CACHE BOOL "Build Surge XT as an AUv3" FORCE)
+  set(SURGE_SKIP_ALSA ON CACHE BOOL "Skip ALSA support" FORCE)
+  set(SURGE_SKIP_JACK ON CACHE BOOL "Skip JACK support" FORCE)
+  set(SURGE_COPY_TO_PRODUCTS OFF CACHE BOOL "Copy built plugins to the products directory" FORCE)
+  set(SURGE_COPY_AFTER_BUILD OFF CACHE BOOL "Copy JUCE plugins to system plugin area after build" FORCE)
+  set(SURGE_SKIP_WERROR ON CACHE BOOL "Skip warnings as errors on Android" FORCE)
+
+  # LuaJIT has no Android build; use the vendored PUC-Rio Lua backend instead.
+  set(SURGE_LUA_IMPL "puc" CACHE STRING "Lua backend for Android" FORCE)
+
+  # Aggressive optimization flags for Android Release builds
+  add_compile_options(
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:Release>:-fomit-frame-pointer>
+    $<$<CONFIG:Release>:-flto>
+  )
+  add_link_options(
+    $<$<CONFIG:Release>:-flto>
+  )
+endif()
 cmake_policy(SET CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15 CACHE STRING "Minimum macOS version")
