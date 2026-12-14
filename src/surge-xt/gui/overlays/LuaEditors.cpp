@@ -2990,11 +2990,6 @@ void FormulaModulatorEditor::showModulatorCode()
     search->setEditor(*mainEditor);
     gotoLine->setEditor(*mainEditor);
     getEditState().codeOrPrelude = 0;
-
-    if (keepFocus)
-    {
-        Surge::GUI::grabKeyboardFocusIfAllowed(mainEditor.get());
-    }
 }
 
 void FormulaModulatorEditor::showPreludeCode()
@@ -3006,11 +3001,6 @@ void FormulaModulatorEditor::showPreludeCode()
     search->setEditor(*preludeDisplay);
     gotoLine->setEditor(*preludeDisplay);
     getEditState().codeOrPrelude = 1;
-
-    if (keepFocus)
-    {
-        Surge::GUI::grabKeyboardFocusIfAllowed(preludeDisplay.get());
-    }
 }
 
 std::vector<juce::Component *> FormulaModulatorEditor::getGroupNavigationComponents()
@@ -4129,11 +4119,6 @@ void WavetableScriptEditor::showModulatorCode()
     search->setEditor(*mainEditor);
     gotoLine->setEditor(*mainEditor);
     getEditState().codeOrPrelude = 0;
-
-    if (keepFocus)
-    {
-        Surge::GUI::grabKeyboardFocusIfAllowed(mainEditor.get());
-    }
 }
 
 void WavetableScriptEditor::showPreludeCode()
@@ -4145,11 +4130,6 @@ void WavetableScriptEditor::showPreludeCode()
     search->setEditor(*preludeDisplay);
     gotoLine->setEditor(*preludeDisplay);
     getEditState().codeOrPrelude = 1;
-
-    if (keepFocus)
-    {
-        Surge::GUI::grabKeyboardFocusIfAllowed(preludeDisplay.get());
-    }
 }
 
 std::vector<juce::Component *> WavetableScriptEditor::getGroupNavigationComponents()
