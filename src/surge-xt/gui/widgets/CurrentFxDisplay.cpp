@@ -825,12 +825,6 @@ void CurrentFxDisplay::convolutionLayout()
     menu = std::move(ol);
     menu->setBounds(vr);
     editor_->addAndMakeVisibleWithTracking(this, *menu);
-
-    if (had_focus)
-    {
-        Surge::GUI::grabKeyboardFocusIfAllowed(menu.get());
-        had_focus = false;
-    }
 }
 
 void CurrentFxDisplay::conditionerRender()
