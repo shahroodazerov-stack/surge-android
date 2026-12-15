@@ -1,6 +1,8 @@
 # Surge XT Android (and iOS) Port
 
-This repository is a fork of [vicwomg/surge-ios-android](https://github.com/vicwomg/surge-ios-android) rebased onto current upstream Surge XT, with a touch-first Android build and an on-screen piano built for players without a MIDI keyboard.
+This repository is a fork of [vicwomg/surge-ios-android](https://github.com/vicwomg/surge-ios-android) rebased onto current upstream Surge XT.
+
+The Android app is the **complete Surge XT codebase wrapped in an APK as-is**: the full C++/JUCE synthesizer engine and the complete Surge XT user interface (all oscillators, filters, modulators, effects, wavetables, patch browser, editors and settings) are compiled natively for `arm64-v8a` with the NDK and bundled with all factory patches, wavetables and skins. It is not a remake, a reimplementation, or a subset of the synth; the APK ships the real `libsurge-xt_Standalone.so` built from the upstream Surge XT sources in this repository.
 
 Since Surge XT is built on JUCE, it has very good compatibility with mobile platforms and required a few tweaks to get it working properly on touch screens.
 
@@ -8,10 +10,11 @@ Since Surge XT is built on JUCE, it has very good compatibility with mobile plat
 
 The main work done to make this functional:
 
-- Add iOS/Android handling to the cmake system and incompatible libraries (luajit)
+- Add iOS/Android handling to the cmake system and incompatible libraries (luajit replaced by vendored PUC-Rio Lua 5.2 on Android)
 - Handle factory presets bundling and APK zip extraction of assets for Android
 - Handle persistent storage of user settings and patches to mobile app data paths
 - Expose JUCE audio "Options" button to mobile UI layer
+- Open directly into the full Surge XT editor on Android; the complete interface is pannable and zoomable on touch screens
 
 Beyond that, there were some quality of life enhancements:
 
@@ -21,8 +24,8 @@ Beyond that, there were some quality of life enhancements:
 - zoom -/+, and "fit to screen" to cram the extensive UI in smaller screens (iPad/Tablets are usable best-fit, Phones need scrolling)
 - Fix some issues rendering the Virtual Keyboard
 - Keep screen on while app is running
-- Touch-first Perform view: full-screen patch browser, macros, envelopes, filter, FX toggles and voice limit
-- Large on-screen multi-touch piano docked in Perform view (open by default, toggle with **Keys**): per-finger notes, glissando drags, velocity from touch height, pitch-bend and mod wheels, octave shift and sustain hold - no MIDI keyboard required
+- Large on-screen multi-touch piano docked below the full editor on Android (open by default, toggle with **Keys**): per-finger notes, glissando drags, velocity from touch height, pitch-bend and mod wheels, octave shift and sustain hold - no MIDI keyboard required
+- Optional touch-first Perform view (tap **perform**): full-screen patch browser, macros, envelopes, filter, FX toggles and voice limit, with the same on-screen piano
 
 For devs:
 **iOS Build Instructions:** Xcode build instructions are included in the original documentation below. The `.ipa` file can be generated with `create_ipa_build.sh`.

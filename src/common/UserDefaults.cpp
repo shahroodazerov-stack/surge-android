@@ -418,6 +418,10 @@ std::string defaultKeyToString(DefaultKey k)
         r = "mobilePerformanceMode";
         break;
 
+    case MobileKeyboardOpen:
+        r = "mobileKeyboardOpen";
+        break;
+
     case nKeys:
         break;
     }

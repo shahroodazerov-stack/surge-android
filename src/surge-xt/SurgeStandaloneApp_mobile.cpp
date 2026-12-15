@@ -39,6 +39,7 @@
 #include "gui/SurgeGUIEditor.h"
 #include "gui/mobile/PerformanceView.h"
 #include "gui/mobile/HelpOverlay.h"
+#include "gui/mobile/TouchKeyboard.h"
 
 namespace Surge
 {
@@ -523,6 +524,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
           zoomInButton("zoom+"),
           zoomOutButton("zoom-"),
           zoomFitButton("fit"),
+          keysButton("keys"),
           performButton("perform"),
           helpButton("?")
     {
@@ -546,6 +548,11 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         zoomFitButton.setTriggeredOnMouseDown(true);
         zoomFitButton.setAlwaysOnTop(true);
 
+        juce::Component::addAndMakeVisible(&keysButton);
+        keysButton.onClick = [this]() { setFullEditorKeyboardOpen(!dockedKeyboardOpen); };
+        keysButton.setTriggeredOnMouseDown(true);
+        keysButton.setAlwaysOnTop(true);
+
         juce::Component::addAndMakeVisible(&performButton);
         performButton.onClick = [this]() { setPerformanceMode(true); };
         performButton.setTriggeredOnMouseDown(true);
@@ -556,6 +563,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         helpButton.setTriggeredOnMouseDown(true);
         helpButton.setAlwaysOnTop(true);
 
+        setupDockedKeyboard();
         setupiPhoneScrollIfNeeded();
         setupPerformanceView();
     }
@@ -680,7 +688,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         performanceMode = on;
 
         for (auto *b : {&optionsButton, &zoomOutButton, &zoomInButton, &zoomFitButton,
-                        &performButton, &helpButton})
+                        &keysButton, &performButton, &helpButton})
             b->setVisible(!on);
 
         if (scrollViewport)
@@ -693,6 +701,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 
         if (on)
         {
+            dockedKeyboard.releaseAllNotes();
             juce::PopupMenu::dismissAllActiveMenus();
             performanceView->toFront(false);
         }
@@ -715,11 +724,36 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 
     void resized() override
     {
+        auto windowArea = getLocalBounds();
+        auto safeArea = windowArea;
+        if (auto *d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(
+                getScreenBounds()))
+            safeArea = d->safeAreaInsets.subtractedFrom(windowArea);
+
+        // Keep the perform view clear of notches / rounded corners
+        if (performanceView)
+            performanceView->setBounds(safeArea);
+
+        // In the full editor the on-screen piano is docked below the interface instead of
+        // floating over it, so the editor viewport shrinks to leave room for the keys.
+        int keyHeight = 0;
+        if (dockedKeyboardOpen && !performanceMode)
+        {
+            keyHeight = juce::jlimit(132, 216, (int)(safeArea.getHeight() * 0.36f));
+            dockedKeyboard.setBounds(safeArea.removeFromBottom(keyHeight));
+            dockedKeyboard.setVisible(true);
+        }
+        else
+        {
+            dockedKeyboard.setVisible(false);
+        }
+
+        auto editorArea = windowArea.withTrimmedBottom(keyHeight);
         if (scrollViewport != nullptr)
         {
             // Don't call parent resized() — it would resize content to fill the window,
             // collapsing it and breaking the scroll. Instead, just fit the viewport.
-            scrollViewport->setBounds(getLocalBounds());
+            scrollViewport->setBounds(editorArea);
         }
         else
         {
@@ -728,28 +762,22 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 
         layoutHelpOverlay();
 
-        if (performanceView)
+        if (performanceView && performanceMode)
         {
-            // Keep the perform view clear of notches / rounded corners
-            auto area = getLocalBounds();
-            if (auto *d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(
-                    getScreenBounds()))
-                area = d->safeAreaInsets.subtractedFrom(area);
-            performanceView->setBounds(area);
-
-            if (performanceMode)
-            {
-                performanceView->toFront(false);
-                return;
-            }
+            performanceView->toFront(false);
+            return;
         }
 
-        // Layout: [Options 60] [zoom- 45] [zoom+ 45] [fit 28] [perform 56] [? 24]
+        if (dockedKeyboardOpen)
+            dockedKeyboard.toFront(false);
+
+        // Layout: [Options 60] [zoom- 45] [zoom+ 45] [fit 28] [keys 56] [perform 56] [? 24]
         int x = 20;
         optionsButton.setBounds(x, 12, 60, 22);  x += 60 + 10;
         zoomOutButton.setBounds(x, 12, 45, 22);  x += 45 + 5;
         zoomInButton.setBounds(x, 12, 45, 22);   x += 45 + 5;
         zoomFitButton.setBounds(x, 12, 28, 22);  x += 28 + 5;
+        keysButton.setBounds(x, 12, 56, 22);     x += 56 + 5;
         performButton.setBounds(x, 12, 56, 22);  x += 56 + 5;
         helpButton.setBounds(x, 12, 24, 22);
 
@@ -757,6 +785,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         zoomOutButton.toFront(false);
         zoomInButton.toFront(false);
         zoomFitButton.toFront(false);
+        keysButton.toFront(false);
         performButton.toFront(false);
         helpButton.toFront(false);
     }
@@ -794,6 +823,73 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
     std::unique_ptr<Surge::Mobile::PerformanceView> performanceView;
     bool performanceMode{false};
 
+    void setupDockedKeyboard()
+    {
+        // Large multi-touch piano docked below the full editor, so the complete Surge XT
+        // interface is playable out of the box on a phone or tablet without MIDI hardware.
+        dockedKeyboard.onNoteOn = [this](int note, float velocity) {
+            if (auto *ed = getSurgeEditor())
+                ed->processor.midiKeyboardState.noteOn(1, note, velocity);
+        };
+        dockedKeyboard.onNoteOff = [this](int note) {
+            if (auto *ed = getSurgeEditor())
+                ed->processor.midiKeyboardState.noteOff(1, note, 0.f);
+        };
+        dockedKeyboard.onPitchBend = [this](int bend) {
+            if (auto *ed = getSurgeEditor())
+                ed->processor.midiFromGUI.push(
+                    SurgeSynthProcessor::midiR(SurgeSynthProcessor::midiR::PITCHWHEEL, bend));
+        };
+        dockedKeyboard.onModWheel = [this](int mod) {
+            if (auto *ed = getSurgeEditor())
+                ed->processor.midiFromGUI.push(
+                    SurgeSynthProcessor::midiR(SurgeSynthProcessor::midiR::MODWHEEL, mod));
+        };
+        dockedKeyboard.onSustain = [this](bool on) {
+            if (auto *ed = getSurgeEditor())
+                ed->processor.midiFromGUI.push(
+                    SurgeSynthProcessor::midiR(SurgeSynthProcessor::midiR::SUSPEDAL,
+                                               on ? 127 : 0));
+        };
+        juce::Component::addChildComponent(dockedKeyboard);
+        keysButton.setButtonText(dockedKeyboardOpen ? "hide keys" : "keys");
+    }
+
+    void setFullEditorKeyboardOpen(bool open, bool persist = true)
+    {
+        if (!open)
+            dockedKeyboard.releaseAllNotes();
+        dockedKeyboardOpen = open;
+        keysButton.setButtonText(open ? "hide keys" : "keys");
+
+        if (persist)
+        {
+            if (auto *ed = getSurgeEditor())
+                if (auto *sge = ed->getSurgeGUIEditor())
+                    Surge::Storage::updateUserDefaultValue(&(sge->synth->storage),
+                                                           Surge::Storage::MobileKeyboardOpen,
+                                                           open ? 1 : 0);
+        }
+
+        resized();
+    }
+
+    void restoreMobileKeyboardState()
+    {
+#if JUCE_ANDROID
+        constexpr int defaultKeyboardOpen = 1;
+#else
+        constexpr int defaultKeyboardOpen = 0;
+#endif
+        bool open = defaultKeyboardOpen != 0;
+        if (auto *ed = getSurgeEditor())
+            if (auto *sge = ed->getSurgeGUIEditor())
+                open = Surge::Storage::getUserDefaultValue(
+                           &(sge->synth->storage), Surge::Storage::MobileKeyboardOpen,
+                           defaultKeyboardOpen) != 0;
+        setFullEditorKeyboardOpen(open, /*persist=*/false);
+    }
+
     void setupPerformanceView()
     {
         performanceView = std::make_unique<Surge::Mobile::PerformanceView>(
@@ -811,16 +907,11 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         {
             if (auto *sge = ed->getSurgeGUIEditor())
             {
-                // Android launches into the touch-first Perform view (with the on-screen
-                // piano) until the user opts out by opening the full editor.
-#if JUCE_ANDROID
-                constexpr int defaultPerformanceMode = 1;
-#else
-                constexpr int defaultPerformanceMode = 0;
-#endif
+                // The full Surge XT editor is the main Android interface. Perform mode is an
+                // optional touch-friendly view the user can switch to with the perform button.
                 bool on = Surge::Storage::getUserDefaultValue(
                               &(sge->synth->storage), Surge::Storage::MobilePerformanceMode,
-                              defaultPerformanceMode) != 0;
+                              0) != 0;
                 if (on)
                     setPerformanceMode(true, /*persist=*/false);
             }
@@ -1039,6 +1130,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         // Restore saved zoom and scroll position asynchronously once the editor is ready
         juce::MessageManager::callAsync([this, isIPhone, hPad, vPad]() {
             restoreSavedZoomAndPosition(isIPhone, hPad, vPad);
+            restoreMobileKeyboardState();
             restoreSavedPerformanceMode();
         });
     }
@@ -1088,6 +1180,11 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
             helpOverlay = std::make_unique<Surge::Mobile::HelpOverlay>(
                 "Surge XT Mobile Help",
                 std::vector<S>{
+                    {"Full Surge XT Interface",
+                     "Surge XT opens on its complete editor: every oscillator, filter, "
+                     "modulator, effect, wavetable, patch browser and settings panel. Pan with "
+                     "two fingers, use [+] / [-] or [fit] to zoom, and long-press for context "
+                     "menus."},
                     {"Two-Finger Scroll / Pan",
                      "Swipe anywhere with two fingers to scroll and pan the synthesizer interface."},
                     {"Right-Click / Context Menu",
@@ -1097,19 +1194,17 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
                     {"Zoom Controls",
                      "Use [+] and [-] to zoom in/out, or [fit] to fit the interface to your screen "
                      "width."},
-                    {"Perform Mode",
-                     "Tap [perform] for a full-screen, touch-friendly view with a patch browser, "
-                     "volume, scene, filter, envelope, FX and macro controls. Tap the "
-                     "two-arrow button at the top left to return to the full editor. If audio "
-                     "crackles, lower Voices in the MISC panel."},
                     {"On-Screen Piano",
-                     "Perform view has a multi-touch piano docked along the bottom, so you can "
-                     "play without a MIDI keyboard. Tap higher on a key for a softer note and "
-                     "lower for a louder one, or slide a finger across the keys to glide. The "
-                     "PITCH and MOD strips are touch wheels; PITCH springs back when released. "
-                     "Use -/+ next to OCT to move the visible range and HOLD to sustain notes. "
-                     "Tap Hide Keys to make room for the FX and macro rows, or Keys to bring "
-                     "the piano back."},
+                     "Tap [keys] in the toolbar to dock or hide a large multi-touch piano below "
+                     "the full editor. Tap higher on a key for a softer note and lower for a "
+                     "louder one, or slide a finger across the keys to glide. The PITCH and MOD "
+                     "strips are touch wheels; PITCH springs back when released. Use -/+ next to "
+                     "OCT to move the visible range and HOLD to sustain notes."},
+                    {"Perform Mode",
+                     "Tap [perform] for an optional simplified full-screen view with a patch "
+                     "browser, volume, scene, filter, envelope, FX and macro controls and the "
+                     "same on-screen piano. Tap the two-arrow button at the top left to return "
+                     "to the full editor. If audio crackles, lower Voices in the MISC panel."},
                     {"Perform Mode Patches",
                      "On smaller screens, tap the patch name to open or close the patch browser. "
                      "The dice loads a random patch from the whole library, and the disk button "
@@ -1137,10 +1232,18 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 
     std::unique_ptr<Surge::Mobile::HelpOverlay> helpOverlay;
 
+    Surge::Mobile::TouchKeyboard dockedKeyboard;
+#if JUCE_ANDROID
+    bool dockedKeyboardOpen{true};
+#else
+    bool dockedKeyboardOpen{false};
+#endif
+
     juce::TextButton optionsButton;
     juce::TextButton zoomInButton;
     juce::TextButton zoomOutButton;
     juce::TextButton zoomFitButton;
+    juce::TextButton keysButton;
     juce::TextButton performButton;
     juce::TextButton helpButton;
 
