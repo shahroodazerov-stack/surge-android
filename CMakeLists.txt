@@ -42,14 +42,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Android")
   # LuaJIT has no Android build; use the vendored PUC-Rio Lua backend instead.
   set(SURGE_LUA_IMPL "puc" CACHE STRING "Lua backend for Android" FORCE)
 
-  # Aggressive optimization flags for Android Release builds
+  # Aggressive optimization flags for Android Release builds. Thin LTO keeps
+  # cross-translation-unit optimization while using much less memory at link time
+  # than full LTO, which matters for large JUCE/Surge links and CI runners.
   add_compile_options(
     $<$<CONFIG:Release>:-O3>
     $<$<CONFIG:Release>:-fomit-frame-pointer>
-    $<$<CONFIG:Release>:-flto>
+    $<$<CONFIG:Release>:-flto=thin>
   )
   add_link_options(
-    $<$<CONFIG:Release>:-flto>
+    $<$<CONFIG:Release>:-flto=thin>
   )
 endif()
 cmake_policy(SET CMP0091 NEW)

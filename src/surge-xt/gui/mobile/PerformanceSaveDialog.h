@@ -19,6 +19,7 @@
 #ifndef SURGE_SRC_SURGE_XT_GUI_MOBILE_PERFORMANCESAVEDIALOG_H
 #define SURGE_SRC_SURGE_XT_GUI_MOBILE_PERFORMANCESAVEDIALOG_H
 
+#include <array>
 #include <functional>
 #include <string>
 
@@ -66,7 +67,9 @@ class PerformanceSaveDialog : public juce::Component
     juce::TextButton saveButton{"Save"}, cancelButton{"Cancel"};
     Icons::IconButton categoryButton{Icons::IconButton::Down, "Choose Category"};
 
-    juce::Rectangle<int> panel;
+    juce::Rectangle<int> panel, messageArea;
+    int padSize{10}, headerHeight{40}, rowHeight{40}, fieldLabelWidth{74};
+    std::array<int, 4> labelWidths{74, 74, 74, 74};
     std::string message;
     bool messageIsError{false};
     bool confirmOverwrite{false};

@@ -25,7 +25,10 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
+#include <array>
+#include <cmath>
 #include <cstdlib>
+#include <utility>
 
 #ifdef Component
 #undef Component
@@ -36,9 +39,11 @@
 #endif
 
 #include "SurgeSynthEditor.h"
+#include "gui/RuntimeFont.h"
 #include "gui/SurgeGUIEditor.h"
 #include "gui/mobile/PerformanceView.h"
 #include "gui/mobile/HelpOverlay.h"
+#include "gui/mobile/PerformanceColours.h"
 #include "gui/mobile/TouchKeyboard.h"
 
 namespace Surge
@@ -157,6 +162,59 @@ class PluginHolder final : public juce::StandalonePluginHolder
     }
 };
 
+namespace
+{
+/*
+ * The full editor toolbar uses Surge's embedded Lato face instead of JUCE's default font
+ * lookup, which can fail on Android, and paints dark buttons that match the Surge XT skin.
+ */
+class ToolbarLookAndFeel final : public juce::LookAndFeel_V4
+{
+  public:
+    void setFontHeight(float height) { fontHeight = height; }
+
+    juce::Font getTextButtonFont(juce::TextButton &, int) override
+    {
+        return Surge::Mobile::perfFont(fontHeight, juce::Font::bold);
+    }
+
+    void drawButtonBackground(juce::Graphics &g, juce::Button &button,
+                              const juce::Colour &backgroundColour,
+                              bool shouldDrawButtonAsHighlighted,
+                              bool shouldDrawButtonAsDown) override
+    {
+        auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+        auto fill = backgroundColour;
+
+        if (shouldDrawButtonAsDown)
+            fill = fill.brighter(0.18f);
+        else if (shouldDrawButtonAsHighlighted)
+            fill = fill.brighter(0.08f);
+
+        g.setColour(fill.withMultipliedAlpha(button.isEnabled() ? 1.f : 0.5f));
+        g.fillRoundedRectangle(bounds, 6.f);
+
+        g.setColour(button.getToggleState() ? Surge::Mobile::Colours::accent
+                                            : Surge::Mobile::Colours::outline);
+        g.drawRoundedRectangle(bounds, 6.f, button.getToggleState() ? 1.6f : 1.f);
+    }
+
+    void drawButtonText(juce::Graphics &g, juce::TextButton &button, bool, bool) override
+    {
+        g.setFont(getTextButtonFont(button, button.getHeight()));
+        g.setColour(button
+                        .findColour(button.getToggleState() ? juce::TextButton::textColourOnId
+                                                            : juce::TextButton::textColourOffId)
+                        .withMultipliedAlpha(button.isEnabled() ? 1.f : 0.5f));
+        g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(3, 0),
+                         juce::Justification::centred, 1, 0.8f);
+    }
+
+  private:
+    float fontHeight{14.f};
+};
+} // namespace
+
 #if JUCE_ANDROID
 class AndroidAudioDeviceSettingsComponent final : public juce::Component,
                                                   private juce::ChangeListener
@@ -210,6 +268,19 @@ class AndroidAudioDeviceSettingsComponent final : public juce::Component,
         r.removeFromTop(sectionGap);
 
         midiSelector.setBounds(r.withHeight(midiSelector.getHeight()));
+    }
+
+    void childBoundsChanged(juce::Component *childComp) override
+    {
+        // AudioDeviceSelectorComponent recalculates its height from its current width when
+        // it is resized. Keep this container tall enough for the viewport to scroll to all
+        // of its MIDI controls.
+        if (childComp == &midiSelector)
+        {
+            const int recommended = getRecommendedHeight();
+            if (recommended != getHeight())
+                setSize(getWidth(), recommended);
+        }
     }
 
   private:
@@ -413,7 +484,17 @@ class AudioSettingsComponent final : public juce::Component
         shouldMuteButton.setClickingTogglesState(true);
         shouldMuteButton.getToggleStateValue().referTo(owner.shouldMuteInput);
 
+#if JUCE_ANDROID
+        selectorViewport.setViewedComponent(&deviceSelector, /*deleteComponentWhenNoLongerNeeded=*/false);
+        selectorViewport.setScrollBarsShown(/*vertical=*/true, /*horizontal=*/false);
+        selectorViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::all);
+        selectorViewport.setScrollBarThickness(10);
+        selectorViewport.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId,
+                                                          Surge::Mobile::Colours::accentDim);
+        addAndMakeVisible(selectorViewport);
+#else
         addAndMakeVisible(deviceSelector);
+#endif
         addAndMakeVisible(closeButton);
 
         closeButton.onClick = [this]() {
@@ -455,16 +536,31 @@ class AudioSettingsComponent final : public juce::Component
             r.removeFromTop(separatorHeight);
         }
 
+#if JUCE_ANDROID
+        // The Android settings panel is taller than a landscape phone. Keep the close
+        // button fixed at the bottom and let the device/MIDI controls scroll above it.
+        selectorViewport.setBounds(r);
+        int innerWidth = juce::jmax(1, r.getWidth());
+        const int innerHeight = deviceSelector.getRecommendedHeight();
+        if (innerHeight > r.getHeight())
+            innerWidth = juce::jmax(1, innerWidth - selectorViewport.getScrollBarThickness());
+        deviceSelector.setSize(innerWidth, innerHeight);
+#else
         deviceSelector.setBounds(r);
+#endif
     }
 
     void childBoundsChanged(juce::Component *childComp) override
     {
+#if !JUCE_ANDROID
         if (!isResizing && childComp == &deviceSelector)
             setToRecommendedSize();
+#else
+        juce::ignoreUnused(childComp);
+#endif
     }
 
-    void setToRecommendedSize()
+    void setToRecommendedSize(int maxHeight = 0)
     {
         const auto extraHeight = [this]() {
             if (!owner.getProcessorHasPotentialFeedbackLoop())
@@ -475,7 +571,15 @@ class AudioSettingsComponent final : public juce::Component
             return itemHeight + separatorHeight;
         }();
 
-        setSize(getWidth(), deviceSelector.getHeight() + extraHeight + closeAreaHeight);
+#if JUCE_ANDROID
+        int height = deviceSelector.getRecommendedHeight() + extraHeight + closeAreaHeight;
+#else
+        int height = deviceSelector.getHeight() + extraHeight + closeAreaHeight;
+#endif
+        if (maxHeight > 0)
+            height = juce::jmin(height, maxHeight);
+        height = juce::jmax(height, closeAreaHeight + 120);
+        setSize(getWidth(), height);
     }
 
     ~AudioSettingsComponent() override
@@ -493,6 +597,7 @@ class AudioSettingsComponent final : public juce::Component
     juce::StandalonePluginHolder &owner;
 #if JUCE_ANDROID
     AndroidAudioDeviceSettingsComponent deviceSelector;
+    juce::Viewport selectorViewport;
 #else
     juce::AudioDeviceSelectorComponent deviceSelector;
 #endif
@@ -563,6 +668,21 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         helpButton.setTriggeredOnMouseDown(true);
         helpButton.setAlwaysOnTop(true);
 
+        toolbarLookAndFeel.setFontHeight(14.f);
+        for (auto *b : getToolbarButtons())
+        {
+            b->setLookAndFeel(&toolbarLookAndFeel);
+            b->setWantsKeyboardFocus(false);
+            b->setMouseClickGrabsKeyboardFocus(false);
+            b->setColour(juce::TextButton::buttonColourId,
+                         Surge::Mobile::Colours::panelRaised);
+            b->setColour(juce::TextButton::buttonOnColourId,
+                         Surge::Mobile::Colours::accentDim);
+            b->setColour(juce::TextButton::textColourOffId, Surge::Mobile::Colours::text);
+            b->setColour(juce::TextButton::textColourOnId, Surge::Mobile::Colours::accent);
+        }
+        keysButton.setClickingTogglesState(false);
+
         setupDockedKeyboard();
         setupiPhoneScrollIfNeeded();
         setupPerformanceView();
@@ -571,6 +691,22 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
     ~StandaloneWindow() override
     {
         saveScrollPosition();
+        for (auto *b : getToolbarButtons())
+            b->setLookAndFeel(nullptr);
+    }
+
+    void paint(juce::Graphics &g) override
+    {
+        juce::ResizableWindow::paint(g);
+
+        if (!performanceMode && !toolbarBackground.isEmpty())
+        {
+            g.setColour(Surge::Mobile::Colours::background);
+            g.fillRect(toolbarBackground);
+            g.setColour(Surge::Mobile::Colours::outline);
+            g.fillRect(toolbarBackground.getX(), toolbarBackground.getBottom() - 1,
+                       toolbarBackground.getWidth(), 1);
+        }
     }
 
     void saveScrollPosition()
@@ -606,70 +742,108 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         }
     }
 
+    void applyZoom(float requestedZoom, bool keepViewCenter)
+    {
+        auto *ed = getSurgeEditor();
+        if (ed == nullptr)
+            return;
+        auto *sge = ed->getSurgeGUIEditor();
+        if (sge == nullptr)
+            return;
+
+        const float newZoom = juce::jlimit(25.f, 400.f, std::round(requestedZoom));
+        const int oldEditorW = ed->getWidth();
+        const int oldEditorH = ed->getHeight();
+        double centreX = 0.5;
+        double centreY = 0.5;
+
+        if (keepViewCenter && scrollViewport != nullptr && oldEditorW > 0 && oldEditorH > 0 &&
+            scrollViewport->getWidth() > 0 && scrollViewport->getHeight() > 0)
+        {
+            const auto viewPos = scrollViewport->getViewPosition();
+            centreX = (viewPos.x + scrollViewport->getWidth() * 0.5 - edgeHorizontalPadding) /
+                      static_cast<double>(oldEditorW);
+            centreY = (viewPos.y + scrollViewport->getHeight() * 0.5 - edgeVerticalPadding) /
+                      static_cast<double>(oldEditorH);
+        }
+
+        sge->resizeWindow(newZoom);
+        saveZoom(newZoom);
+        resized();
+
+        if (scrollViewport != nullptr)
+        {
+            if (keepViewCenter && ed->getWidth() > 0 && ed->getHeight() > 0)
+            {
+                const int newX = juce::roundToInt(centreX * ed->getWidth() +
+                                                  edgeHorizontalPadding -
+                                                  scrollViewport->getWidth() * 0.5);
+                const int newY = juce::roundToInt(centreY * ed->getHeight() +
+                                                  edgeVerticalPadding -
+                                                  scrollViewport->getHeight() * 0.5);
+                scrollViewport->setViewPosition(newX, newY);
+            }
+            else
+            {
+                scrollViewport->setViewPosition(edgeHorizontalPadding, edgeVerticalPadding);
+            }
+        }
+        saveScrollPosition();
+    }
+
     void changeZoom(float delta)
     {
-        if (pluginHolder && pluginHolder->processor)
-        {
-            if (auto* ed = dynamic_cast<SurgeSynthEditor*>(pluginHolder->processor->getActiveEditor()))
-            {
-                if (auto* sge = ed->getSurgeGUIEditor())
-                {
-                    float currentZoom = sge->getZoomFactor();
-                    float newZoom = currentZoom + delta;
-                    sge->resizeWindow(newZoom);
-                    saveZoom(newZoom);
-                    saveScrollPosition();
-                }
-            }
-        }
+        if (auto *ed = getSurgeEditor())
+            if (auto *sge = ed->getSurgeGUIEditor())
+                applyZoom(sge->getZoomFactor() + delta, /*keepViewCenter=*/true);
     }
 
-    // Calculates the zoom % that makes the synth's UI exactly fill the screen width,
-    // using sge->getWindowSizeX() (skin-aware) rather than the hardcoded 913px constant.
-    // Falls back to 100% if the editor is not yet available.
+    // Zoom percentage that fits the whole editor width into the space left after the
+    // toolbar, safe-area insets and the docked piano, using the current skin's width.
     float calcFitZoom() const
     {
-        auto &displays = juce::Desktop::getInstance().getDisplays();
-        auto *primary = displays.getPrimaryDisplay();
-        if (primary == nullptr)
+        int availableWidth = 0;
+        if (scrollViewport != nullptr && scrollViewport->getWidth() > 0)
+            availableWidth = scrollViewport->getWidth();
+        if (availableWidth <= 0)
+            availableWidth = editorViewportBounds.getWidth();
+        if (availableWidth <= 0)
+            availableWidth = getSafeAreaBounds().getWidth();
+        if (availableWidth <= 0)
             return 100.f;
 
-        auto userArea = primary->userArea;
-        int screenW = juce::jmax(userArea.getWidth(), userArea.getHeight());
+        // Leave a few pixels so scrollbar overlays and integer rounding never hide an edge.
+        availableWidth = juce::jmax(120, availableWidth - 8);
 
-        if (pluginHolder && pluginHolder->processor)
-        {
-            if (auto *ed = dynamic_cast<SurgeSynthEditor *>(pluginHolder->processor->getActiveEditor()))
-            {
-                if (auto *sge = ed->getSurgeGUIEditor())
-                {
-                    float skinW = static_cast<float>(sge->getWindowSizeX());
-                    if (skinW > 0)
-                        return std::round(screenW / skinW * 100.f);
-                }
-            }
-        }
+        int skinWidth = 913;
+        if (auto *ed = getSurgeEditor())
+            if (auto *sge = ed->getSurgeGUIEditor())
+                if (sge->getWindowSizeX() > 0)
+                    skinWidth = sge->getWindowSizeX();
 
-        // Editor not ready yet — fall back to the default skin width.
-        constexpr int surgeNativeW = 913;
-        return std::round(static_cast<float>(screenW) / surgeNativeW * 100.f);
+        const int fit = static_cast<int>(
+            std::floor(static_cast<double>(availableWidth) * 100.0 / skinWidth));
+        return static_cast<float>(juce::jlimit(25, 400, fit));
     }
 
-    void fitZoom()
+    void fitZoom(bool persist = true)
     {
-        if (pluginHolder && pluginHolder->processor)
-        {
-            if (auto *ed = dynamic_cast<SurgeSynthEditor *>(pluginHolder->processor->getActiveEditor()))
-            {
-                if (auto *sge = ed->getSurgeGUIEditor())
-                {
-                    float fit = calcFitZoom();
-                    sge->resizeWindow(fit);
-                    saveZoom(fit);
-                    saveScrollPosition();
-                }
-            }
-        }
+        auto *ed = getSurgeEditor();
+        if (ed == nullptr)
+            return;
+        auto *sge = ed->getSurgeGUIEditor();
+        if (sge == nullptr)
+            return;
+
+        const float fit = calcFitZoom();
+        sge->resizeWindow(fit);
+        if (persist)
+            saveZoom(fit);
+        resized();
+        if (scrollViewport != nullptr)
+            scrollViewport->setViewPosition(edgeHorizontalPadding, edgeVerticalPadding);
+        if (persist)
+            saveScrollPosition();
     }
 
     SurgeSynthEditor *getSurgeEditor() const
@@ -687,14 +861,16 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 
         performanceMode = on;
 
-        for (auto *b : {&optionsButton, &zoomOutButton, &zoomInButton, &zoomFitButton,
-                        &keysButton, &performButton, &helpButton})
+        for (auto *b : getToolbarButtons())
             b->setVisible(!on);
 
         if (scrollViewport)
             scrollViewport->setVisible(!on);
         else if (auto *c = getContentComponent())
             c->setVisible(!on);
+
+        if (helpOverlay)
+            helpOverlay->setVisible(false);
 
         performanceView->setVisible(on);
         performanceView->setActive(on);
@@ -711,6 +887,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         }
 
         resized();
+        repaint();
 
         if (persist)
         {
@@ -725,39 +902,72 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
     void resized() override
     {
         auto windowArea = getLocalBounds();
-        auto safeArea = windowArea;
-        if (auto *d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(
-                getScreenBounds()))
-            safeArea = d->safeAreaInsets.subtractedFrom(windowArea);
+        auto safeArea = getSafeAreaBounds();
 
-        // Keep the perform view clear of notches / rounded corners
+        // Keep the perform view clear of notches, cutouts and system bars
         if (performanceView)
             performanceView->setBounds(safeArea);
 
-        // In the full editor the on-screen piano is docked below the interface instead of
-        // floating over it, so the editor viewport shrinks to leave room for the keys.
-        int keyHeight = 0;
-        if (dockedKeyboardOpen && !performanceMode)
-        {
-            keyHeight = juce::jlimit(132, 216, (int)(safeArea.getHeight() * 0.36f));
-            dockedKeyboard.setBounds(safeArea.removeFromBottom(keyHeight));
-            dockedKeyboard.setVisible(true);
-        }
-        else
-        {
-            dockedKeyboard.setVisible(false);
-        }
+        auto contentArea = safeArea;
+        toolbarBackground = {};
+        editorViewportBounds = {};
 
-        auto editorArea = windowArea.withTrimmedBottom(keyHeight);
-        if (scrollViewport != nullptr)
+        if (!performanceMode)
         {
-            // Don't call parent resized() — it would resize content to fill the window,
-            // collapsing it and breaking the scroll. Instead, just fit the viewport.
-            scrollViewport->setBounds(editorArea);
+            auto toolbarArea = contentArea.removeFromTop(
+                juce::jmin(toolbarHeight, juce::jmax(0, contentArea.getHeight())));
+            toolbarBackground =
+                juce::Rectangle<int>(0, 0, windowArea.getWidth(), toolbarArea.getBottom());
+            layoutToolbar(toolbarArea);
+
+            // In the full editor the on-screen piano is docked below the interface instead
+            // of floating over it, so the editor viewport shrinks to make room for the keys.
+            if (dockedKeyboardOpen && contentArea.getHeight() > 96)
+            {
+                const int safeH = safeArea.getHeight();
+                int desired = juce::roundToInt(static_cast<float>(safeH) * 0.38f);
+                desired = juce::jlimit(128, 248, desired);
+                const int maxForEditor =
+                    juce::jmax(96, safeH - toolbarArea.getHeight() - 128);
+                const int keyHeight = juce::jmin(desired, maxForEditor);
+
+                if (contentArea.getHeight() > keyHeight)
+                {
+                    dockedKeyboard.setBounds(contentArea.removeFromBottom(keyHeight));
+                    dockedKeyboard.setVisible(true);
+                }
+                else
+                {
+                    dockedKeyboard.setVisible(false);
+                }
+            }
+            else
+            {
+                dockedKeyboard.setVisible(false);
+            }
+
+            editorViewportBounds = contentArea;
+            if (scrollViewport != nullptr)
+            {
+                // Don't call parent resized() — it would resize content to fill the window,
+                // collapsing it and breaking the scroll. Instead, just fit the viewport.
+                scrollViewport->setBounds(editorViewportBounds);
+            }
+            else
+            {
+                juce::StandaloneFilterWindow::resized();
+            }
         }
         else
         {
-            juce::StandaloneFilterWindow::resized();
+            for (auto *b : getToolbarButtons())
+                b->setVisible(false);
+            dockedKeyboard.setVisible(false);
+
+            if (scrollViewport != nullptr)
+                scrollViewport->setBounds(safeArea);
+            else
+                juce::StandaloneFilterWindow::resized();
         }
 
         layoutHelpOverlay();
@@ -765,36 +975,202 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         if (performanceView && performanceMode)
         {
             performanceView->toFront(false);
+            repaint();
             return;
         }
 
-        if (dockedKeyboardOpen)
+        if (dockedKeyboardOpen && dockedKeyboard.isVisible())
             dockedKeyboard.toFront(false);
 
-        // Layout: [Options 60] [zoom- 45] [zoom+ 45] [fit 28] [keys 56] [perform 56] [? 24]
-        int x = 20;
-        optionsButton.setBounds(x, 12, 60, 22);  x += 60 + 10;
-        zoomOutButton.setBounds(x, 12, 45, 22);  x += 45 + 5;
-        zoomInButton.setBounds(x, 12, 45, 22);   x += 45 + 5;
-        zoomFitButton.setBounds(x, 12, 28, 22);  x += 28 + 5;
-        keysButton.setBounds(x, 12, 56, 22);     x += 56 + 5;
-        performButton.setBounds(x, 12, 56, 22);  x += 56 + 5;
-        helpButton.setBounds(x, 12, 24, 22);
+        for (auto *b : getToolbarButtons())
+        {
+            b->setVisible(true);
+            b->toFront(false);
+        }
 
-        optionsButton.toFront(false);
-        zoomOutButton.toFront(false);
-        zoomInButton.toFront(false);
-        zoomFitButton.toFront(false);
-        keysButton.toFront(false);
-        performButton.toFront(false);
-        helpButton.toFront(false);
+        if (helpOverlay && helpOverlay->isVisible())
+            helpOverlay->toFront(false);
+
+        repaint();
     }
 
   private:
+    static constexpr int toolbarHeight = 46;
+
+    std::array<juce::TextButton *, 7> getToolbarButtons()
+    {
+        return {&optionsButton, &zoomOutButton, &zoomInButton, &zoomFitButton,
+                &keysButton, &performButton, &helpButton};
+    }
+
+    // Usable area of the window after system bars, notches and software keyboards.
+    juce::Rectangle<int> getSafeAreaBounds() const
+    {
+        auto area = getLocalBounds();
+        auto &displays = juce::Desktop::getInstance().getDisplays();
+        const juce::Displays::Display *display = displays.getDisplayForRect(getScreenBounds());
+        if (display == nullptr)
+            display = displays.getPrimaryDisplay();
+
+        if (display != nullptr)
+        {
+            // JUCE reports keyboardInsets as strictly additive to safeAreaInsets (IME
+            // insets minus system bars and cutout), so add them instead of taking a max.
+            const auto insets = display->safeAreaInsets;
+            const auto keyboard = display->keyboardInsets;
+            const int top = juce::jmax(0, insets.getTop()) + juce::jmax(0, keyboard.getTop());
+            const int left = juce::jmax(0, insets.getLeft()) + juce::jmax(0, keyboard.getLeft());
+            const int right = juce::jmax(0, insets.getRight()) + juce::jmax(0, keyboard.getRight());
+            const int bottom =
+                juce::jmax(0, insets.getBottom()) + juce::jmax(0, keyboard.getBottom());
+            area = area.withTrimmedTop(top)
+                       .withTrimmedLeft(left)
+                       .withTrimmedRight(right)
+                       .withTrimmedBottom(bottom);
+        }
+
+        return area;
+    }
+
+    // Lays out the dedicated toolbar strip. Button widths are measured from the embedded
+    // Lato face so labels never clip, and the row falls back to compact labels on narrow
+    // split-screen windows.
+    void layoutToolbar(juce::Rectangle<int> area)
+    {
+        if (area.isEmpty())
+            return;
+
+        struct Item
+        {
+            juce::TextButton *button;
+            juce::String label;
+        };
+
+        std::array<Item, 7> items{{
+            {&optionsButton, "Options"},
+            {&zoomOutButton, "zoom-"},
+            {&zoomInButton, "zoom+"},
+            {&zoomFitButton, "fit"},
+            {&keysButton, dockedKeyboardOpen ? "Hide keys" : "Keys"},
+            {&performButton, "Perform"},
+            {&helpButton, "?"},
+        }};
+
+        struct Attempt
+        {
+            float fontHeight;
+            int horizontalPadding;
+            int minWidth;
+            int gap;
+            bool compactLabels;
+        };
+
+        const Attempt attempts[] = {
+            {14.f, 7, 36, 4, false},
+            {12.5f, 6, 32, 4, false},
+            {12.5f, 5, 28, 3, true},
+            {11.f, 4, 24, 3, true},
+        };
+
+        const int buttonHeight = juce::jlimit(28, 40, area.getHeight() - 6);
+        const int availableWidth = juce::jmax(1, area.getWidth() - 16);
+        std::array<int, 7> widths{};
+        int gap = 4;
+        int totalWidth = 0;
+        float chosenFont = 14.f;
+
+        for (const auto &attempt : attempts)
+        {
+            auto attemptItems = items;
+            if (attempt.compactLabels)
+            {
+                attemptItems[0].label = "Audio";
+                attemptItems[1].label = "-";
+                attemptItems[2].label = "+";
+                attemptItems[3].label = "fit";
+                attemptItems[4].label = dockedKeyboardOpen ? "Hide" : "Keys";
+                attemptItems[5].label = "Perform";
+                attemptItems[6].label = "?";
+            }
+
+            const auto font = Surge::Mobile::perfFont(attempt.fontHeight, juce::Font::bold);
+            std::array<int, 7> attemptWidths{};
+            int total = attempt.gap * (static_cast<int>(attemptItems.size()) - 1);
+
+            for (size_t i = 0; i < attemptItems.size(); ++i)
+            {
+                const int textWidth =
+                    juce::roundToInt(SST_STRING_WIDTH_FLOAT(font, attemptItems[i].label));
+                attemptWidths[i] = juce::jmax(
+                    attempt.minWidth, textWidth + attempt.horizontalPadding * 2);
+                total += attemptWidths[i];
+            }
+
+            items = attemptItems;
+            widths = attemptWidths;
+            gap = attempt.gap;
+            totalWidth = total;
+            chosenFont = attempt.fontHeight;
+
+            if (total <= availableWidth)
+                break;
+        }
+
+        // On extreme split-screen widths shrink the whole row proportionally instead of
+        // letting any button label get clipped.
+        if (totalWidth > availableWidth && totalWidth > 0)
+        {
+            const double scale = static_cast<double>(availableWidth) / totalWidth;
+            totalWidth = gap * (static_cast<int>(widths.size()) - 1);
+            for (auto &w : widths)
+            {
+                w = juce::jmax(1, static_cast<int>(std::floor(w * scale)));
+                totalWidth += w;
+            }
+        }
+
+        int extra = availableWidth - totalWidth;
+        if (extra > 0)
+        {
+            const int n = static_cast<int>(items.size());
+            const int addEach = juce::jmin(28, extra / n);
+            if (addEach > 0)
+            {
+                for (auto &w : widths)
+                    w += addEach;
+                totalWidth += addEach * n;
+                extra -= addEach * n;
+            }
+        }
+        if (extra > 0)
+        {
+            const int gapCount = static_cast<int>(items.size()) - 1;
+            const int addGap = juce::jmin(12, extra / gapCount);
+            if (addGap > 0)
+            {
+                gap += addGap;
+                totalWidth += addGap * gapCount;
+            }
+        }
+
+        toolbarLookAndFeel.setFontHeight(chosenFont);
+        for (size_t i = 0; i < items.size(); ++i)
+            items[i].button->setButtonText(items[i].label);
+        keysButton.setToggleState(dockedKeyboardOpen, juce::dontSendNotification);
+
+        int x = area.getX() + juce::jmax(8, (area.getWidth() - totalWidth) / 2);
+        const int y = area.getY() + (area.getHeight() - buttonHeight) / 2;
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            items[i].button->setBounds(x, y, widths[i], buttonHeight);
+            x += widths[i] + gap;
+        }
+    }
+
     // Wraps the synth content with empty padding so the user can
     // scroll slightly past every edge, making extremity controls easier to tap.
-    // On iPad, we add only vertical padding (top + bottom) to keep the Options
-    // and Zoom buttons from overlapping the main UI.
+    // Tablets keep only vertical padding; phones also get horizontal padding so every
+    // edge of the Surge editor can be scrolled clear of the screen edge.
     struct PaddingWrapper : public juce::Component
     {
         PaddingWrapper(juce::Component *contentToOwn, int hPad, int vPad)
@@ -852,7 +1228,6 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
                                                on ? 127 : 0));
         };
         juce::Component::addChildComponent(dockedKeyboard);
-        keysButton.setButtonText(dockedKeyboardOpen ? "hide keys" : "keys");
     }
 
     void setFullEditorKeyboardOpen(bool open, bool persist = true)
@@ -860,7 +1235,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         if (!open)
             dockedKeyboard.releaseAllNotes();
         dockedKeyboardOpen = open;
-        keysButton.setButtonText(open ? "hide keys" : "keys");
+        keysButton.setToggleState(open, juce::dontSendNotification);
 
         if (persist)
         {
@@ -928,6 +1303,8 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 
         TwoFingerScrollListener(StandaloneWindow *w, juce::Viewport *v)
             : owner(w), viewport(v) {}
+
+        ~TwoFingerScrollListener() override { Surge::GUI::setIsMultiTouchScrolling(false); }
 
         juce::Point<float> computeCentroid() const
         {
@@ -1007,71 +1384,64 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
     std::unique_ptr<juce::Viewport> scrollViewport;
     std::unique_ptr<TwoFingerScrollListener> smartDragListener;
 
-    void restoreSavedZoomAndPosition(bool isIPhone, int hPad, int vPad)
+    void restoreSavedZoomAndPosition(int hPad, int vPad)
     {
-        if (pluginHolder && pluginHolder->processor)
+        auto *ed = getSurgeEditor();
+        if (ed == nullptr)
+            return;
+        auto *sge = ed->getSurgeGUIEditor();
+        if (sge == nullptr)
+            return;
+
+        auto *storage = &(sge->synth->storage);
+        const int savedZoom = Surge::Storage::getUserDefaultValue(
+            storage, Surge::Storage::DefaultZoom, 0);
+
+        if (savedZoom > 0)
         {
-            if (auto *ed = dynamic_cast<SurgeSynthEditor *>(pluginHolder->processor->getActiveEditor()))
-            {
-                if (auto *sge = ed->getSurgeGUIEditor())
-                {
-                    auto *storage = &(sge->synth->storage);
-                    int savedZoom = Surge::Storage::getUserDefaultValue(
-                        storage, Surge::Storage::DefaultZoom, 0);
+            sge->resizeWindow(static_cast<float>(juce::jlimit(25, 400, savedZoom)));
+        }
+        else
+        {
+            // First launch: fit the whole editor width into the usable viewport
+            // (after the toolbar, safe area and docked piano). Not persisted, so the
+            // default keeps adapting to the available screen area.
+            sge->resizeWindow(calcFitZoom());
+        }
 
-                    if (savedZoom > 0)
-                    {
-                        sge->resizeWindow(static_cast<float>(savedZoom));
-                    }
-                    else
-                    {
-                        if (isIPhone)
-                        {
-                            sge->resizeWindow(125.0f);
-                        }
-                        else
-                        {
-                            fitZoom();
-                        }
-                    }
+        resized();
 
-                    int sentinel = -1000004;
-                    auto savedPos = Surge::Storage::getUserDefaultValue(
-                        storage, Surge::Storage::MobileScrollPosition,
-                        std::make_pair(sentinel, sentinel));
+        const int sentinel = -1000004;
+        const auto savedPos = Surge::Storage::getUserDefaultValue(
+            storage, Surge::Storage::MobileScrollPosition,
+            std::make_pair(sentinel, sentinel));
 
-                    if (savedPos.first != sentinel && savedPos.second != sentinel)
-                    {
-                        if (scrollViewport)
-                            scrollViewport->setViewPosition(savedPos.first, savedPos.second);
-                    }
-                    else
-                    {
-                        if (scrollViewport)
-                            scrollViewport->setViewPosition(hPad, vPad);
-                    }
-                }
-            }
+        if (scrollViewport != nullptr)
+        {
+            if (savedPos.first != sentinel && savedPos.second != sentinel)
+                scrollViewport->setViewPosition(savedPos.first, savedPos.second);
+            else
+                scrollViewport->setViewPosition(hPad, vPad);
         }
     }
 
     void setupiPhoneScrollIfNeeded()
     {
-        // Detect iPhone vs iPad: iPad short edge >= 768pt.
+        // Detect phone vs tablet: tablet short edge >= 768 logical pixels.
         auto &displays = juce::Desktop::getInstance().getDisplays();
         auto *primary = displays.getPrimaryDisplay();
         if (primary == nullptr)
             return;
 
-        auto userArea = primary->userArea;
-        int shortEdge = juce::jmin(userArea.getWidth(), userArea.getHeight());
-        bool isIPhone = (shortEdge < 768);
+        const auto userArea = SST_JUCE_DISPLAY_USER_AREA(primary);
+        const int shortEdge = juce::jmin(userArea.getWidth(), userArea.getHeight());
+        const bool isPhone = (shortEdge < 768);
         // Surge's native canvas size (from globals.h BASE_WINDOW_SIZE_X/Y).
         constexpr int surgeNativeW = 913;
         constexpr int surgeNativeH = 569;
 
-        int screenW = juce::jmax(userArea.getWidth(), userArea.getHeight());
-        int screenH = shortEdge;
+        const int screenW = juce::jmax(userArea.getWidth(), userArea.getHeight());
+        const int screenH = shortEdge;
 
         juce::Component *content = getContentComponent();
         if (content == nullptr)
@@ -1079,14 +1449,14 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 
         int hPad, vPad;
 
-        if (isIPhone)
+        if (isPhone)
         {
-            // Initial content size for iPhone
+            // Initial content size for phones; the saved zoom or fit is applied async.
             constexpr float initialPhoneZoom = 1.25f;
-            constexpr int edgePadding = 50; // px of empty space on each side
+            constexpr int edgePadding = 50; // logical px of empty space on each side
 
-            int contentW = juce::roundToInt(surgeNativeW * initialPhoneZoom);
-            int contentH = juce::roundToInt(surgeNativeH * initialPhoneZoom);
+            const int contentW = juce::roundToInt(surgeNativeW * initialPhoneZoom);
+            const int contentH = juce::roundToInt(surgeNativeH * initialPhoneZoom);
 
             content->setSize(contentW, contentH);
 
@@ -1096,10 +1466,13 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         else
         {
             content->setSize(surgeNativeW, surgeNativeH);
-            constexpr int iPadVerticalMargin = 40;
+            constexpr int tabletVerticalMargin = 40;
             hPad = 0;
-            vPad = iPadVerticalMargin;
+            vPad = tabletVerticalMargin;
         }
+
+        edgeHorizontalPadding = hPad;
+        edgeVerticalPadding = vPad;
 
         // Detach content from the window without deleting it.
         JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wdeprecated-declarations")
@@ -1127,11 +1500,16 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         setContentNonOwned(scrollViewport.get(), false);
         scrollViewport->setBounds(getLocalBounds());
 
-        // Restore saved zoom and scroll position asynchronously once the editor is ready
-        juce::MessageManager::callAsync([this, isIPhone, hPad, vPad]() {
-            restoreSavedZoomAndPosition(isIPhone, hPad, vPad);
-            restoreMobileKeyboardState();
-            restoreSavedPerformanceMode();
+        // Restore saved state asynchronously once the editor is ready. Restore the
+        // keyboard first so the zoom fit sees the final editor viewport height.
+        juce::Component::SafePointer<StandaloneWindow> safeThis(this);
+        juce::MessageManager::callAsync([safeThis, hPad, vPad]() {
+            if (auto *window = safeThis.getComponent())
+            {
+                window->restoreMobileKeyboardState();
+                window->restoreSavedZoomAndPosition(hPad, vPad);
+                window->restoreSavedPerformanceMode();
+            }
         });
     }
 
@@ -1155,12 +1533,18 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
         if (auto *bus = pluginHolder->processor->getBus(false, 0))
             maxNumOutputs = juce::jmax(0, bus->getDefaultLayout().size());
 
+        const auto safeArea = getSafeAreaBounds();
+        const int dialogWidth =
+            juce::jlimit(300, 500, juce::jmax(300, safeArea.getWidth() - 24));
+        const int maxDialogHeight = juce::jmax(240, safeArea.getHeight() - 64);
+
         auto content = std::make_unique<AudioSettingsComponent>(
             *pluginHolder, pluginHolder->deviceManager, maxNumInputs, maxNumOutputs);
-        content->setSize(500, 550);
-        content->setToRecommendedSize();
+        content->setSize(dialogWidth, 550);
+        content->setToRecommendedSize(maxDialogHeight);
 
         auto *contentPtr = content.get();
+        options.componentToCentreAround = this;
         options.content.setOwned(content.release());
         options.dialogTitle = juce::translate("Audio/MIDI Settings");
         options.dialogBackgroundColour =
@@ -1181,10 +1565,11 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
                 "Surge XT Mobile Help",
                 std::vector<S>{
                     {"Full Surge XT Interface",
-                     "Surge XT opens on its complete editor: every oscillator, filter, "
-                     "modulator, effect, wavetable, patch browser and settings panel. Pan with "
-                     "two fingers, use [+] / [-] or [fit] to zoom, and long-press for context "
-                     "menus."},
+                     "Surge XT opens on its complete editor below a dedicated toolbar: every "
+                     "oscillator, filter, modulator, effect, wavetable, patch browser and "
+                     "settings panel is there. Pan with two fingers, use zoom- / zoom+ or fit "
+                     "to zoom, and long-press for context menus. The toolbar and editor stay "
+                     "clear of notches, cutouts and system bars."},
                     {"Two-Finger Scroll / Pan",
                      "Swipe anywhere with two fingers to scroll and pan the synthesizer interface."},
                     {"Right-Click / Context Menu",
@@ -1192,16 +1577,17 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
                      "context menu."},
                     {"Single-Finger Controls", "Tap or drag controls directly with one finger."},
                     {"Zoom Controls",
-                     "Use [+] and [-] to zoom in/out, or [fit] to fit the interface to your screen "
-                     "width."},
+                     "Use zoom- and zoom+ to change the zoom, and fit to fit the whole "
+                     "interface width into the space above the piano. It always uses the editor "
+                     "area, not the raw display size."},
                     {"On-Screen Piano",
-                     "Tap [keys] in the toolbar to dock or hide a large multi-touch piano below "
-                     "the full editor. Tap higher on a key for a softer note and lower for a "
-                     "louder one, or slide a finger across the keys to glide. The PITCH and MOD "
-                     "strips are touch wheels; PITCH springs back when released. Use -/+ next to "
-                     "OCT to move the visible range and HOLD to sustain notes."},
+                     "Tap Hide keys / Keys in the toolbar to dock or hide a large multi-touch "
+                     "piano below the full editor. Tap higher on a key for a softer note and "
+                     "lower for a louder one, or slide a finger across the keys to glide. The "
+                     "PITCH and MOD strips are touch wheels; PITCH springs back when released. "
+                     "Use -/+ next to OCT to move the visible range and HOLD to sustain notes."},
                     {"Perform Mode",
-                     "Tap [perform] for an optional simplified full-screen view with a patch "
+                     "Tap Perform for an optional simplified full-screen view with a patch "
                      "browser, volume, scene, filter, envelope, FX and macro controls and the "
                      "same on-screen piano. Tap the two-arrow button at the top left to return "
                      "to the full editor. If audio crackles, lower Voices in the MISC panel."},
@@ -1223,11 +1609,7 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
     {
         if (!helpOverlay)
             return;
-        auto area = getLocalBounds();
-        if (auto *d =
-                juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds()))
-            area = d->safeAreaInsets.subtractedFrom(area);
-        helpOverlay->setBounds(area);
+        helpOverlay->setBounds(getSafeAreaBounds());
     }
 
     std::unique_ptr<Surge::Mobile::HelpOverlay> helpOverlay;
@@ -1238,6 +1620,12 @@ class StandaloneWindow final : public juce::StandaloneFilterWindow
 #else
     bool dockedKeyboardOpen{false};
 #endif
+
+    ToolbarLookAndFeel toolbarLookAndFeel;
+    juce::Rectangle<int> toolbarBackground;
+    juce::Rectangle<int> editorViewportBounds;
+    int edgeHorizontalPadding{50};
+    int edgeVerticalPadding{50};
 
     juce::TextButton optionsButton;
     juce::TextButton zoomInButton;
@@ -1349,6 +1737,9 @@ class StandaloneApp final : public juce::JUCEApplication
     // Writes the current patch, audio setup and settings to disk so they come back on the next launch
     void saveState()
     {
+        if (mainWindow != nullptr)
+            mainWindow->saveScrollPosition();
+
         for (auto *holder :
              {pluginHolder.get(), mainWindow != nullptr ? mainWindow->pluginHolder.get() : nullptr})
         {

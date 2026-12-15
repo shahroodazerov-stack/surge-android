@@ -90,6 +90,7 @@ class PerformanceView : public juce::Component, private juce::Timer
     void showPlayModeMenu();
     void shiftOctave(int delta);
     void stepVoices(int dir);
+    void updateStepperLabels();
 
     PerfBinding paramBinding(std::function<Parameter *()> resolve, std::string title);
     PerfBinding macroBinding(int macro);
@@ -153,8 +154,14 @@ class PerformanceView : public juce::Component, private juce::Timer
     TouchKeyboard keyboard;
     bool keyboardOpen{true};
     void setKeyboardOpen(bool open);
+    bool restoreKeyboardAfterSave{false};
     std::array<int, 16> lastFxTypes{};
     bool fxTypesValid{false};
+
+    // Stepper labels switch to one line when the MISC column is short or narrow
+    bool compactStepperLabels{false};
+    int displayedOctave{0};
+    int displayedVoices{16};
 
     juce::Rectangle<int> patchTitleArea;
     juce::Rectangle<int> sceneArea, filterArea, miscArea, fxArea, macroArea, fxToggleArea, ampEgArea, filterEgArea;

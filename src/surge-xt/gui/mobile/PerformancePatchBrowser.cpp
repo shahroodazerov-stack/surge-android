@@ -210,13 +210,19 @@ PerformancePatchBrowser::PerformancePatchBrowser()
     searchField.setColour(juce::TextEditor::textColourId, Colours::text);
     searchField.setTitle("Search Patches");
     // Keep typed text clear of the clear button at the right end
-    searchField.setBorder(juce::BorderSize<int>(1, 1, 1, 36));
+    searchField.setBorder(juce::BorderSize<int>(1, 1, 1, 40));
     searchField.onTextChange = [this]() {
         clearSearchButton.setVisible(!searchField.isEmpty());
         updatePatchRows();
         categoryList.repaint();
     };
-    searchField.onReturnKey = [this]() { searchField.unfocusAllComponents(); };
+    searchField.onReturnKey = [this]() { searchField.giveAwayKeyboardFocus(); };
+    searchField.onEscapeKey = [this]() {
+        if (searchField.isEmpty())
+            searchField.giveAwayKeyboardFocus();
+        else
+            clearSearch();
+    };
 
     topButton.setTriggeredOnMouseDown(true);
     topButton.onClick = [this]() {
@@ -264,13 +270,19 @@ void PerformancePatchBrowser::rebuild(SurgeStorage *s)
     storage = s;
     builtPatchCount = storage ? storage->patch_list.size() : 0;
 
+    if (!storage)
+    {
+        selectedCategoryRow = -1;
+        patchRows.clear();
+        buildCategoryRows();
+        updatePatchRows();
+        return;
+    }
+
     if (currentPatch >= 0)
         expandThirdPartyForPatch(currentPatch);
 
     buildCategoryRows();
-
-    if (!storage)
-        return;
 
     // Keep the selection on something sensible
     int target = currentPatch >= 0 ? categoryRowForPatch(currentPatch) : -1;
@@ -286,6 +298,8 @@ void PerformancePatchBrowser::rebuild(SurgeStorage *s)
         }
     }
     selectCategoryRow(target);
+    if (target >= 0)
+        categoryList.scrollToEnsureRowIsOnscreen(target);
 }
 
 void PerformancePatchBrowser::buildCategoryRows()
@@ -498,6 +512,7 @@ void PerformancePatchBrowser::selectCategoryRow(int row)
 
     updatePatchRows();
     categoryList.repaint();
+    categoryList.scrollToEnsureRowIsOnscreen(row);
     patchList.getViewport()->setViewPosition(0, 0);
 
     for (int i = 0; i < (int)patchRows.size(); ++i)
@@ -591,6 +606,16 @@ void PerformancePatchBrowser::refreshPatches()
             row = 0;
         if (row < 0)
             row = categoryRowForPatch(currentPatch);
+        if (row < 0)
+        {
+            for (int i = 0; i < (int)categoryRows.size(); ++i)
+                if (categoryRows[i].kind != CategoryRow::Header)
+                {
+                    row = i;
+                    break;
+                }
+        }
+        selectedCategoryRow = -1;
         selectCategoryRow(row);
         return;
     }
@@ -660,10 +685,23 @@ void PerformancePatchBrowser::revealCurrentPatch()
 
 void PerformancePatchBrowser::clearSearch()
 {
+    clearSearchButton.setVisible(false);
     if (searchField.isEmpty())
         return;
     searchField.setText({}, juce::sendNotification);
     clearSearchButton.setVisible(false);
+}
+
+void PerformancePatchBrowser::unfocusSearch()
+{
+    if (searchField.hasKeyboardFocus(true))
+        searchField.giveAwayKeyboardFocus();
+}
+
+void PerformancePatchBrowser::visibilityChanged()
+{
+    if (!isVisible())
+        unfocusSearch();
 }
 
 void PerformancePatchBrowser::paint(juce::Graphics &g) { g.fillAll(Colours::background); }
@@ -671,7 +709,7 @@ void PerformancePatchBrowser::paint(juce::Graphics &g) { g.fillAll(Colours::back
 void PerformancePatchBrowser::resized()
 {
     auto r = getLocalBounds();
-    auto top = r.removeFromTop(40);
+    auto top = r.removeFromTop(44);
     if (closeButton.isVisible())
     {
         closeButton.setBounds(top.removeFromRight(48));
@@ -682,7 +720,7 @@ void PerformancePatchBrowser::resized()
     favoritesButton.setBounds(top.removeFromRight(48));
     top.removeFromRight(6);
     searchField.setBounds(top);
-    clearSearchButton.setBounds(top.removeFromRight(40));
+    clearSearchButton.setBounds(top.removeFromRight(40).reduced(4, 2));
     clearSearchButton.toFront(false);
     r.removeFromTop(6);
     auto catW = juce::jlimit(120, 260, (int)(r.getWidth() * 0.42f));

@@ -19,6 +19,7 @@
 #ifndef SURGE_SRC_SURGE_XT_GUI_MOBILE_HELPOVERLAY_H
 #define SURGE_SRC_SURGE_XT_GUI_MOBILE_HELPOVERLAY_H
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -74,30 +75,53 @@ class HelpOverlay : public juce::Component
         g.drawRoundedRectangle(panel.toFloat(), 10.f, 1.f);
 
         g.setColour(Colours::text);
-        g.setFont(perfFont(17.f, juce::Font::bold));
-        g.drawText(title, header, juce::Justification::centredLeft);
+        g.setFont(perfFont(juce::jlimit(15.f, 18.f, header.getHeight() * 0.5f),
+                           juce::Font::bold));
+        g.drawFittedText(title, header, juce::Justification::centredLeft, 1);
     }
 
     void resized() override
     {
         auto b = getLocalBounds().reduced(12, 8);
-        panel = b.withSizeKeepingCentre(juce::jmin(b.getWidth(), 980), b.getHeight());
+        if (b.getWidth() <= 0 || b.getHeight() <= 0)
+        {
+            panel = header = {};
+            viewport.setBounds({});
+            return;
+        }
 
-        auto r = panel.reduced(14, 8);
-        header = r.removeFromTop(36);
-        okButton.setBounds(header.removeFromRight(90).reduced(0, 2));
-        r.removeFromTop(4);
+        const int w = juce::jmin(b.getWidth(), 1000);
+        panel = juce::Rectangle<int>(0, 0, w, b.getHeight()).withCentre({b.getCentreX(), b.getCentreY()});
 
-        viewport.setBounds(r);
-        content.layout(sections, r.getWidth() - viewport.getScrollBarThickness());
+        auto r = panel.reduced(14, 10);
+        const int headerH = juce::jlimit(32, 40, r.getHeight() / 8);
+        auto body = r;
+        body.removeFromTop(juce::jmin(headerH, body.getHeight()));
+        if (body.getHeight() > 0)
+            body.removeFromTop(4);
 
-        // Shrink the panel to the content when it's short
-        auto spare = r.getHeight() - content.getHeight();
+        const int scrollBarW = juce::jmax(0, viewport.getScrollBarThickness());
+        const int contentW = juce::jmax(80, body.getWidth() - scrollBarW);
+        content.layout(sections, contentW);
+
+        // Shrink the panel to the content when it is short, keeping the height that was
+        // reserved for the header so the title and OK button do not jump on resize.
+        const int spare = body.getHeight() - content.getHeight();
         if (spare > 0)
         {
-            panel = panel.withSizeKeepingCentre(panel.getWidth(), panel.getHeight() - spare);
-            resizedWithinPanel();
+            const int newH = juce::jmax(16, panel.getHeight() - spare);
+            panel = juce::Rectangle<int>(0, 0, w, newH)
+                        .withCentre({b.getCentreX(), b.getCentreY()});
+            r = panel.reduced(14, 10);
         }
+
+        auto headerRow = r.removeFromTop(juce::jmin(headerH, r.getHeight()));
+        const int okW = juce::jlimit(76, 96, headerRow.getWidth() / 5);
+        okButton.setBounds(headerRow.removeFromRight(okW).reduced(0, 2));
+        header = headerRow;
+        if (r.getHeight() > 0)
+            r.removeFromTop(4);
+        viewport.setBounds(r);
     }
 
     void mouseUp(const juce::MouseEvent &e) override
@@ -107,19 +131,10 @@ class HelpOverlay : public juce::Component
     }
 
   private:
-    void resizedWithinPanel()
-    {
-        auto r = panel.reduced(14, 8);
-        header = r.removeFromTop(36);
-        okButton.setBounds(header.removeFromRight(90).reduced(0, 2));
-        r.removeFromTop(4);
-        viewport.setBounds(r);
-    }
-
     struct Content : public juce::Component
     {
-        static constexpr float titleSize = 14.f, bodySize = 13.f;
-        static constexpr int colGap = 24, sectionGap = 8;
+        static constexpr float titleSize = 15.f, bodySize = 14.f;
+        static constexpr int colGap = 24, sectionGap = 10;
 
         struct Placed
         {
@@ -130,40 +145,89 @@ class HelpOverlay : public juce::Component
 
         void layout(const std::vector<Section> &sections, int width)
         {
-            int cols = width >= 640 ? 2 : 1;
-            float colW = (float)(width - (cols - 1) * colGap) / cols;
+            placed.clear();
+            width = juce::jmax(1, width);
+            if (sections.empty())
+            {
+                setSize(width, 1);
+                repaint();
+                return;
+            }
+
+            const int cols = (width >= 680 && sections.size() > 1) ? 2 : 1;
+            const float colW = (float)(width - (cols - 1) * colGap) / cols;
 
             std::vector<juce::TextLayout> layouts;
-            float total = 0;
+            std::vector<float> heights;
+            layouts.reserve(sections.size());
+            heights.reserve(sections.size());
             for (auto &s : sections)
             {
                 juce::AttributedString as;
                 as.append(s.title + "\n", perfFont(titleSize, juce::Font::bold), Colours::accent);
                 as.append(s.body, perfFont(bodySize), Colours::text);
-                as.setLineSpacing(1.f);
+                as.setLineSpacing(2.f);
                 juce::TextLayout tl;
                 tl.createLayout(as, colW);
-                total += tl.getHeight() + sectionGap;
+                heights.push_back(tl.getHeight());
                 layouts.push_back(std::move(tl));
             }
 
-            // Fill columns in order, moving on once a column holds its share
-            placed.clear();
-            float target = total / cols, y = 0, maxY = 0;
-            int col = 0;
-            for (auto &tl : layouts)
+            float maxY = 0;
+            if (cols == 1)
             {
-                auto h = tl.getHeight();
-                if (col < cols - 1 && y > 0 && y + h / 2 > target)
+                float y = 0;
+                for (size_t i = 0; i < layouts.size(); ++i)
                 {
-                    ++col;
-                    y = 0;
+                    placed.push_back({layouts[i], {0.f, y, colW, heights[i]}});
+                    y += heights[i] + sectionGap;
                 }
-                placed.push_back({tl, {col * (colW + colGap), y, colW, h}});
-                y += h + sectionGap;
-                maxY = juce::jmax(maxY, y);
+                maxY = layouts.empty() ? 0.f : y - sectionGap;
             }
-            setSize(width, (int)std::ceil(maxY));
+            else
+            {
+                // Pick the split point that balances the two columns most closely.
+                const int n = (int)layouts.size();
+                int bestSplit = 1;
+                float bestMax = std::numeric_limits<float>::max();
+                for (int split = 1; split < n; ++split)
+                {
+                    float h0 = 0.f, h1 = 0.f;
+                    for (int i = 0; i < split; ++i)
+                        h0 += heights[(size_t)i];
+                    for (int i = split; i < n; ++i)
+                        h1 += heights[(size_t)i];
+                    h0 += (split - 1) * sectionGap;
+                    h1 += (n - split - 1) * sectionGap;
+                    const float m = juce::jmax(h0, h1);
+                    if (m < bestMax)
+                    {
+                        bestMax = m;
+                        bestSplit = split;
+                    }
+                }
+
+                float y = 0.f;
+                for (int i = 0; i < bestSplit; ++i)
+                {
+                    placed.push_back({layouts[(size_t)i], {0.f, y, colW, heights[(size_t)i]}});
+                    y += heights[(size_t)i] + sectionGap;
+                }
+                if (bestSplit > 0)
+                    maxY = juce::jmax(maxY, y - sectionGap);
+
+                y = 0.f;
+                const float x = colW + colGap;
+                for (int i = bestSplit; i < n; ++i)
+                {
+                    placed.push_back({layouts[(size_t)i], {x, y, colW, heights[(size_t)i]}});
+                    y += heights[(size_t)i] + sectionGap;
+                }
+                if (bestSplit < n)
+                    maxY = juce::jmax(maxY, y - sectionGap);
+            }
+
+            setSize(width, juce::jmax(1, (int)std::ceil(maxY)));
             repaint();
         }
 

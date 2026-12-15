@@ -567,7 +567,7 @@ void SurgeSynthesizer::loadRaw(const void *data, int size, bool preset)
 #include <sys/stat.h>
 #endif
 
-void SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
+bool SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
 {
     if (storage.getPatch().category.empty())
     {
@@ -579,10 +579,10 @@ void SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
     if (factoryInPlace && patchid >= 0 && patchid < storage.patch_list.size())
     {
         auto fpath = storage.patch_list[patchid].path;
-        savePatchToPath(fpath);
-        return;
+        return savePatchToPath(fpath);
     }
 
+    bool saved = false;
     try
     {
         std::string tempCat = storage.getPatch().category;
@@ -602,7 +602,7 @@ void SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
                 "Please use relative paths when saving patches. Referring to drive names directly "
                 "and using absolute paths is not allowed!",
                 "Relative Path Required");
-            return;
+            return false;
         }
 
         auto comppath = savepath;
@@ -621,7 +621,7 @@ void SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
                 "This usually means you are doing something like trying to use ../"
                 " in your category name.",
                 "Invalid Save Path");
-            return;
+            return false;
         }
 
         create_directories(savepath);
@@ -637,7 +637,7 @@ void SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
             << msg << "\n\n"
             << e.what();
         storage.reportError(oss.str(), "Path Create Error");
-        return;
+        return false;
     }
 
     fs::path filename = savepath;
@@ -655,13 +655,16 @@ void SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
                                      [filename, this](SurgeStorage::OkCancel okc) {
                                          if (okc == SurgeStorage::OK)
                                          {
-                                             savePatchToPath(filename);
+                                             if (savePatchToPath(filename))
+                                                 storage.getPatch().isDirty = false;
                                          }
                                      });
+            // The write is deferred until the user answers the overwrite prompt.
+            return true;
         }
         else
         {
-            savePatchToPath(filename);
+            saved = savePatchToPath(filename);
         }
     }
     catch (const fs::filesystem_error &e)
@@ -672,13 +675,15 @@ void SurgeSynthesizer::savePatch(bool factoryInPlace, bool skipOverwrite)
                "Please try again with a different name!\n\n"
             << e.what();
         storage.reportError(oss.str(), "Patch Write Error");
-        return;
+        return false;
     }
 
-    storage.getPatch().isDirty = false;
+    if (saved)
+        storage.getPatch().isDirty = false;
+    return saved;
 }
 
-void SurgeSynthesizer::savePatchToPath(fs::path filename, bool refreshPatchList)
+bool SurgeSynthesizer::savePatchToPath(fs::path filename, bool refreshPatchList)
 {
     using namespace sst::io;
 
@@ -691,7 +696,7 @@ void SurgeSynthesizer::savePatchToPath(fs::path filename, bool refreshPatchList)
         storage.reportError("Unable to save the patch to '" + filename.u8string() + "'. \n\n" + msg,
                             "Patch Write Error");
 
-        return;
+        return false;
     }
 
     fxChunkSetCustom fxp;
@@ -712,6 +717,16 @@ void SurgeSynthesizer::savePatchToPath(fs::path filename, bool refreshPatchList)
     f.write((char *)&fxp, sizeof(fxChunkSetCustom));
     f.write((char *)data, datasize);
     f.close();
+
+    if (!f)
+    {
+        auto msg = sst::plugininfra::misc_platform::getLastSystemError();
+
+        storage.reportError("Unable to save the patch to '" + filename.u8string() + "'. \n\n" + msg,
+                            "Patch Write Error");
+
+        return false;
+    }
 
     if (refreshPatchList)
     {
@@ -734,6 +749,8 @@ void SurgeSynthesizer::savePatchToPath(fs::path filename, bool refreshPatchList)
 
         storage.getPatch().isDirty = false;
     }
+
+    return true;
 }
 
 unsigned int SurgeSynthesizer::saveRaw(void **data) { return storage.getPatch().save_patch(data); }

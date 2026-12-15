@@ -160,13 +160,15 @@ class IconButton : public juce::Button
     IconButton(Kind k, const juce::String &name) : juce::Button(name), kind(k)
     {
         setTitle(name);
+        setWantsKeyboardFocus(false);
+        setMouseClickGrabsKeyboardFocus(false);
     }
 
     void paintButton(juce::Graphics &g, bool highlighted, bool down) override
     {
         if (kind == Clear)
         {
-            auto s = juce::jmin(22.f, (float)juce::jmin(getWidth(), getHeight()) - 4.f);
+            auto s = juce::jmax(8.f, juce::jmin(22.f, (float)juce::jmin(getWidth(), getHeight()) - 4.f));
             auto c = getLocalBounds().toFloat().withSizeKeepingCentre(s, s);
             g.setColour(down ? Colours::text : Colours::textDim);
             g.fillEllipse(c);

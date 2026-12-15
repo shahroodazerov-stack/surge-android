@@ -514,8 +514,8 @@ class alignas(16) SurgeSynthesizer
 
     void swapMetaControllers(int ct1, int ct2);
 
-    void savePatchToPath(fs::path p, bool refreshPatchList = true);
-    void savePatch(bool factoryInPlace = false, bool skipOverwrite = false);
+    bool savePatchToPath(fs::path p, bool refreshPatchList = true);
+    bool savePatch(bool factoryInPlace = false, bool skipOverwrite = false);
     void updateUsedState();
     void prepareModsourceDoProcess(int scenemask);
     unsigned int saveRaw(void **data);

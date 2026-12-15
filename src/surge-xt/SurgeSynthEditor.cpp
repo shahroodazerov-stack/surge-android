@@ -571,14 +571,35 @@ void SurgeSynthEditor::resized()
                 if (cdw->isFullScreen() || isWindowSizeImposedByWindowManager())
                 {
                     auto b = getLocalBounds();
-                    auto xw = 1.f * sge->getWindowSizeX() / b.getWidth();
-                    auto xh = 1.f *
-                              (sge->getWindowSizeY() +
-                               (drawExtendedControls ? extraYSpaceForVirtualKeyboard : 0)) /
-                              b.getHeight();
+                    const auto preferredH =
+                        (sge->getWindowSizeY() +
+                         (drawExtendedControls ? extraYSpaceForVirtualKeyboard : 0)) *
+                        sge->getZoomFactor() * 0.01f;
+                    const auto preferredW =
+                        sge->getWindowSizeX() * sge->getZoomFactor() * 0.01f;
 
-                    auto nz = std::min(1.0 / xw, 1.0 / xh);
-                    auto snz = nz / sge->getZoomFactor() * 100.f;
+                    double snz = 1.0;
+                    if (b.getWidth() > 0 && b.getHeight() > 0)
+                    {
+                        // The editor normally sizes itself to exactly the zoomed skin dimensions.
+                        // On mobile the standalone window is always "full screen", so without this
+                        // check rounding differences (e.g. 86% zoom, 1px integer sizes) would take
+                        // the scaling branch below and add a tiny extra scale that shifts controls.
+                        const bool matchesPreferredSize =
+                            std::abs(static_cast<float>(b.getWidth()) - preferredW) <= 1.5f &&
+                            std::abs(static_cast<float>(b.getHeight()) - preferredH) <= 1.5f;
+
+                        if (!matchesPreferredSize)
+                        {
+                            auto xw = 1.f * sge->getWindowSizeX() / b.getWidth();
+                            auto xh = 1.f *
+                                      (sge->getWindowSizeY() +
+                                       (drawExtendedControls ? extraYSpaceForVirtualKeyboard : 0)) /
+                                      b.getHeight();
+                            auto nz = std::min(1.0 / xw, 1.0 / xh);
+                            snz = nz / sge->getZoomFactor() * 100.f;
+                        }
+                    }
 
                     // the container is scaled along with its contents, so size it such that
                     // it still covers the whole editor afterwards and nothing gets clipped
@@ -594,6 +615,11 @@ void SurgeSynthEditor::resized()
 
                     auto pw = (b.getWidth() - tw) / 2.0;
                     auto ph = (b.getHeight() - th) / 2.0;
+                    if (std::abs(snz - 1.0) < 1e-6)
+                    {
+                        pw = 0.0;
+                        ph = 0.0;
+                    }
 
                     // turn off aspect ratio
                     if (getConstrainer())
@@ -670,6 +696,10 @@ void SurgeSynthEditor::resized()
                     else
                     {
                         keyboard->setVisible(false);
+                        pitchwheel->setVisible(false);
+                        modwheel->setVisible(false);
+                        sustainLabel->setVisible(false);
+                        suspedal->setVisible(false);
                         tempoLabel->setVisible(false);
                         tempoTypein->setVisible(false);
                     }
@@ -776,6 +806,10 @@ void SurgeSynthEditor::resized()
     else
     {
         keyboard->setVisible(false);
+        pitchwheel->setVisible(false);
+        modwheel->setVisible(false);
+        sustainLabel->setVisible(false);
+        suspedal->setVisible(false);
         tempoLabel->setVisible(false);
         tempoTypein->setVisible(false);
     }

@@ -54,8 +54,9 @@ namespace
 {
 constexpr int gap = 6;
 constexpr int topBarHeight = 52;
-// Below this width the patch browser becomes a slide-over panel
-constexpr int narrowWidth = 1000;
+// Below this width the patch browser becomes a slide-over panel. Side-by-side needs
+// enough room left for the full-width performance controls without squeezing them.
+constexpr int narrowWidth = 1180;
 
 struct PerformanceLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -73,6 +74,11 @@ struct PerformanceLookAndFeel : public juce::LookAndFeel_V4
         setColour(juce::Slider::backgroundColourId, Colours::panelRaised);
         setColour(juce::Slider::thumbColourId, Colours::text);
         setColour(juce::Label::textColourId, Colours::text);
+        setColour(juce::PopupMenu::backgroundColourId, Colours::panel);
+        setColour(juce::PopupMenu::textColourId, Colours::text);
+        setColour(juce::PopupMenu::headerTextColourId, Colours::textDim);
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, Colours::accentDim);
+        setColour(juce::PopupMenu::highlightedTextColourId, Colours::text);
     }
 
     juce::Font getTextButtonFont(juce::TextButton &, int buttonHeight) override
@@ -133,7 +139,7 @@ struct PerformanceLookAndFeel : public juce::LookAndFeel_V4
                          {lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded});
         }
 
-        auto inner = radius - lineW * 1.8f;
+        auto inner = juce::jmax(2.f, radius - lineW * 1.8f);
         g.setColour(Colours::panel);
         g.fillEllipse(juce::Rectangle<float>(inner * 2, inner * 2).withCentre(centre));
 
@@ -177,6 +183,9 @@ class PerfControl : public juce::Component
         slider.setVelocityBasedMode(false);
         slider.setPopupDisplayEnabled(false, false, nullptr);
 
+        slider.setWantsKeyboardFocus(false);
+        slider.setMouseClickGrabsKeyboardFocus(false);
+
         slider.onDragStart = [this]() {
             inGesture = true;
             if (binding.begin)
@@ -191,14 +200,16 @@ class PerfControl : public juce::Component
             auto v = (float)slider.getValue();
             if (inGesture)
             {
-                binding.set01(v);
+                if (binding.set01)
+                    binding.set01(v);
             }
             else
             {
                 // e.g. double-tap to reset
                 if (binding.begin)
                     binding.begin();
-                binding.set01(v);
+                if (binding.set01)
+                    binding.set01(v);
                 if (binding.end)
                     binding.end();
             }
@@ -217,9 +228,9 @@ class PerfControl : public juce::Component
             repaint();
         }
 
-        if (!inGesture)
+        if (!inGesture && avail)
         {
-            auto v = binding.get01();
+            auto v = binding.get01 ? binding.get01() : 0.f;
             if (std::abs(v - slider.getValue()) > 1e-6)
                 slider.setValue(v, juce::dontSendNotification);
             if (binding.default01)
@@ -258,16 +269,18 @@ class PerfControl : public juce::Component
     void resized() override
     {
         auto r = getLocalBounds();
-        r.removeFromTop(titleH);
-        r.removeFromBottom(valueH);
+        auto top = juce::jmin(titleH, r.getHeight() / 3);
+        auto bottom = juce::jmin(valueH, r.getHeight() / 4);
+        r.removeFromTop(top);
+        r.removeFromBottom(bottom);
         if (fader)
         {
             auto w = juce::jmin(r.getWidth(), 56);
-            slider.setBounds(r.withSizeKeepingCentre(w, r.getHeight()));
+            slider.setBounds(r.withSizeKeepingCentre(juce::jmax(1, w), juce::jmax(1, r.getHeight())));
         }
         else
         {
-            auto s = juce::jmin(r.getWidth(), r.getHeight());
+            auto s = juce::jmax(1, juce::jmin(r.getWidth(), r.getHeight()));
             slider.setBounds(r.withSizeKeepingCentre(s, s));
         }
     }
@@ -294,6 +307,8 @@ class SegmentedButtons : public juce::Component
         {
             auto b = std::make_unique<juce::TextButton>(labels[i]);
             b->setTriggeredOnMouseDown(true);
+            b->setWantsKeyboardFocus(false);
+            b->setMouseClickGrabsKeyboardFocus(false);
             b->onClick = [this, i]() {
                 if (onSelect)
                     onSelect((int)i);
@@ -317,8 +332,8 @@ class SegmentedButtons : public juce::Component
             return;
         int rows = ((int)buttons.size() + cols - 1) / cols;
         auto r = getLocalBounds();
-        int bw = (r.getWidth() - (cols - 1) * 4) / cols;
-        int bh = (r.getHeight() - (rows - 1) * 4) / rows;
+        int bw = juce::jmax(1, (r.getWidth() - (cols - 1) * 4) / cols);
+        int bh = juce::jmax(1, (r.getHeight() - (rows - 1) * 4) / rows);
         for (size_t i = 0; i < buttons.size(); ++i)
         {
             int c = (int)i % cols, row = (int)i / cols;
@@ -342,6 +357,8 @@ class FxToggle : public juce::Button
           fxLabel(std::move(fxName))
     {
         setTriggeredOnMouseDown(true);
+        setWantsKeyboardFocus(false);
+        setMouseClickGrabsKeyboardFocus(false);
         setTitle(slotLabel + " " + fxLabel);
     }
 
@@ -360,19 +377,19 @@ class FxToggle : public juce::Button
         g.drawRoundedRectangle(r, 6.f, on ? 2.f : 1.f);
 
         auto tr = getLocalBounds().reduced(4, 2);
-        bool twoLines = tr.getHeight() >= 34;
+        bool twoLines = tr.getHeight() >= 24;
         g.setColour(on ? Colours::text : Colours::textDim);
         if (twoLines)
         {
-            g.setFont(perfFont(11.f));
+            g.setFont(perfFont(10.f));
             g.drawText(slotLabel, tr.removeFromTop(tr.getHeight() / 2),
                        juce::Justification::centredBottom, true);
-            g.setFont(perfFont(13.f, juce::Font::bold));
+            g.setFont(perfFont(tr.getHeight() >= 34 ? 13.f : 11.f, juce::Font::bold));
             g.drawText(fxLabel, tr, juce::Justification::centredTop, true);
         }
         else
         {
-            g.setFont(perfFont(12.f, juce::Font::bold));
+            g.setFont(perfFont(juce::jlimit(9.f, 12.f, tr.getHeight() * 0.45f), juce::Font::bold));
             g.drawText(slotLabel + " " + fxLabel, tr, juce::Justification::centred, true);
         }
     }
@@ -393,14 +410,17 @@ PerformanceView::PerformanceView(EditorGetter getter)
     // --- Top bar
 
     exitButton.onClick = [this]() {
+        keyboard.releaseAllNotes();
         if (onExitRequested)
             onExitRequested();
     };
     optionsButton.onClick = [this]() {
+        keyboard.releaseAllNotes();
         if (onOptionsRequested)
             onOptionsRequested();
     };
     helpButton.onClick = [this]() {
+        keyboard.releaseAllNotes();
         if (onHelpRequested)
             onHelpRequested();
     };
@@ -408,9 +428,26 @@ PerformanceView::PerformanceView(EditorGetter getter)
     nextButton.onClick = [this]() { jogPatch(true); };
     randomButton.onClick = [this]() { randomPatch(); };
     saveButton.onClick = [this]() {
+        if (!getSynth())
+            return;
         if (isNarrow())
             setBrowserOpen(false);
+        // The save overlay covers the whole view, so a finger still holding a piano key
+        // would never get its note-off. Release notes and fold the keys away while editing.
+        keyboard.releaseAllNotes();
+        if (keyboardOpen)
+        {
+            restoreKeyboardAfterSave = true;
+            setKeyboardOpen(false);
+        }
         saveDialog.open();
+    };
+    saveDialog.onClose = [this]() {
+        if (restoreKeyboardAfterSave)
+        {
+            restoreKeyboardAfterSave = false;
+            setKeyboardOpen(true);
+        }
     };
     favButton.onClick = [this]() { toggleFavorite(); };
     keysButton.setTitle("Show or hide the on-screen keyboard");
@@ -421,16 +458,20 @@ PerformanceView::PerformanceView(EditorGetter getter)
              &saveButton, &optionsButton, &helpButton, &keysButton})
     {
         b->setTriggeredOnMouseDown(true);
+        b->setWantsKeyboardFocus(false);
+        b->setMouseClickGrabsKeyboardFocus(false);
         addAndMakeVisible(*b);
     }
 
     patchNameLabel.setFont(perfFont(20.f, juce::Font::bold));
     patchNameLabel.setJustificationType(juce::Justification::centred);
     patchNameLabel.setColour(juce::Label::textColourId, Colours::text);
+    patchNameLabel.setMinimumHorizontalScale(0.65f);
     patchNameLabel.setInterceptsMouseClicks(false, false);
     patchCategoryLabel.setFont(perfFont(12.f));
     patchCategoryLabel.setJustificationType(juce::Justification::centred);
     patchCategoryLabel.setColour(juce::Label::textColourId, Colours::textDim);
+    patchCategoryLabel.setMinimumHorizontalScale(0.7f);
     patchCategoryLabel.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(patchNameLabel);
     addAndMakeVisible(patchCategoryLabel);
@@ -460,7 +501,7 @@ PerformanceView::PerformanceView(EditorGetter getter)
     auto sceneParam = [this](std::function<Parameter *(SurgeSceneStorage &)> f) {
         return [this, f]() -> Parameter * {
             auto sge = getSGE();
-            if (!sge)
+            if (!sge || !sge->synth)
                 return nullptr;
             auto sc = juce::jlimit(0, n_scenes - 1, sge->getCurrentScene());
             return f(sge->synth->storage.getPatch().scene[sc]);
@@ -470,7 +511,7 @@ PerformanceView::PerformanceView(EditorGetter getter)
     auto filterOn = [this](int unit) {
         return [this, unit]() {
             auto sge = getSGE();
-            if (!sge)
+            if (!sge || !sge->synth)
                 return false;
             auto sc = juce::jlimit(0, n_scenes - 1, sge->getCurrentScene());
             return sge->synth->storage.getPatch().scene[sc].filterunit[unit].type.val.i !=
@@ -486,7 +527,7 @@ PerformanceView::PerformanceView(EditorGetter getter)
     };
     auto currentFilterOn = [this]() {
         auto sge = getSGE();
-        if (!sge)
+        if (!sge || !sge->synth)
             return false;
         auto sc = juce::jlimit(0, n_scenes - 1, sge->getCurrentScene());
         return sge->synth->storage.getPatch()
@@ -505,7 +546,7 @@ PerformanceView::PerformanceView(EditorGetter getter)
             sceneParam([](SurgeSceneStorage &s) { return &s.wsunit.drive; }), "Drive");
         drive.available = [this]() {
             auto sge = getSGE();
-            if (!sge)
+            if (!sge || !sge->synth)
                 return false;
             auto sc = juce::jlimit(0, n_scenes - 1, sge->getCurrentScene());
             return sge->synth->storage.getPatch().scene[sc].wsunit.type.val.i !=
@@ -554,6 +595,7 @@ PerformanceView::PerformanceView(EditorGetter getter)
     octaveLabel.setBorderSize({0, 0, 0, 0});
     octaveLabel.setJustificationType(juce::Justification::centred);
     octaveLabel.setColour(juce::Label::textColourId, Colours::text);
+    octaveLabel.setMinimumHorizontalScale(0.65f);
     addAndMakeVisible(octaveLabel);
 
     voicesDownButton.setTitle("Fewer Voices");
@@ -566,6 +608,7 @@ PerformanceView::PerformanceView(EditorGetter getter)
     voicesLabel.setBorderSize({0, 0, 0, 0});
     voicesLabel.setJustificationType(juce::Justification::centred);
     voicesLabel.setColour(juce::Label::textColourId, Colours::text);
+    voicesLabel.setMinimumHorizontalScale(0.65f);
     addAndMakeVisible(voicesLabel);
 
     sceneA.setRadioGroupId(0x5ce4e);
@@ -714,7 +757,10 @@ void PerformanceView::setKeyboardOpen(bool open)
         keyboard.releaseAllNotes();
     keyboardOpen = open;
     keyboard.setVisible(open);
-    keysButton.setButtonText(open ? "Hide Keys" : "Keys");
+    // Keep the label short so it never clips in the top bar; the lit state shows "open".
+    keysButton.setButtonText("Keys");
+    keysButton.setToggleState(open, juce::dontSendNotification);
+    keysButton.setTitle(open ? "Hide the on-screen keyboard" : "Show the on-screen keyboard");
     resized();
     repaint();
 }
@@ -812,6 +858,7 @@ PerfBinding PerformanceView::macroBinding(int macro)
             return fmt::format("{:+.0f} %", (v * 2.f - 1.f) * 100.f);
         return fmt::format("{:.0f} %", v * 100.f);
     };
+    b.available = [adapter]() { return adapter() != nullptr; };
     b.default01 = [bipolar]() { return bipolar() ? 0.5f : 0.f; };
     b.begin = [adapter]() {
         if (auto a = adapter())
@@ -819,9 +866,11 @@ PerfBinding PerformanceView::macroBinding(int macro)
     };
     b.set01 = [this, adapter](float v) {
         if (auto a = adapter())
+        {
             a->setValueNotifyingHost(v);
-        if (auto s = getSynth())
-            s->storage.getPatch().isDirty = true;
+            if (auto s = getSynth())
+                s->storage.getPatch().isDirty = true;
+        }
     };
     b.end = [adapter]() {
         if (auto a = adapter())
@@ -845,7 +894,7 @@ namespace
 // Short names for the play mode button; the menu shows the full names
 const char *playModeShortName(int m)
 {
-    static const char *names[] = {"Poly", "Mono", "Mono ST", "Mono FP", "Mono ST+FP", "Latch"};
+    static const char *names[] = {"Poly", "Mono", "Mono ST", "Mono FP", "ST+FP", "Latch"};
     return (m >= 0 && m < (int)(sizeof(names) / sizeof(names[0]))) ? names[m] : "Poly";
 }
 } // namespace
@@ -853,7 +902,7 @@ const char *playModeShortName(int m)
 void PerformanceView::showPlayModeMenu()
 {
     auto sge = getSGE();
-    if (!sge)
+    if (!sge || !sge->synth)
         return;
     auto sc = juce::jlimit(0, n_scenes - 1, sge->getCurrentScene());
     auto *p = &sge->synth->storage.getPatch().scene[sc].polymode;
@@ -877,7 +926,7 @@ void PerformanceView::showPlayModeMenu()
 void PerformanceView::shiftOctave(int delta)
 {
     auto sge = getSGE();
-    if (!sge)
+    if (!sge || !sge->synth)
         return;
     auto sc = juce::jlimit(0, n_scenes - 1, sge->getCurrentScene());
     auto &p = sge->synth->storage.getPatch().scene[sc].octave;
@@ -894,7 +943,7 @@ constexpr int voiceSteps[] = {2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64};
 void PerformanceView::stepVoices(int dir)
 {
     auto sge = getSGE();
-    if (!sge)
+    if (!sge || !sge->synth)
         return;
     auto &p = sge->synth->storage.getPatch().polylimit;
     int cur = p.val.i, next = cur;
@@ -920,8 +969,10 @@ void PerformanceView::stepVoices(int dir)
 void PerformanceView::loadPatch(int patchId)
 {
     auto sge = getSGE();
-    if (!sge || patchId < 0 || patchId >= (int)sge->synth->storage.patch_list.size())
+    if (!sge || !sge->synth || patchId < 0 ||
+        patchId >= (int)sge->synth->storage.patch_list.size())
         return;
+    keyboard.releaseAllNotes();
     sge->queuePatchFileLoad(sge->synth->storage.patch_list[patchId].path.u8string());
 }
 
@@ -930,7 +981,10 @@ void PerformanceView::jogPatch(bool next)
     // Perform mode deliberately skips the "unsaved changes" prompt: tweaking the perform
     // controls marks the patch dirty, and the prompt lives in the hidden editor.
     if (auto s = getSynth())
+    {
+        keyboard.releaseAllNotes();
         s->jogPatchOrCategory(next, /*isCategory=*/false, /*insideCategory=*/true);
+    }
 }
 
 void PerformanceView::randomPatch()
@@ -950,7 +1004,7 @@ void PerformanceView::randomPatch()
 void PerformanceView::toggleFavorite()
 {
     auto sge = getSGE();
-    if (!sge)
+    if (!sge || !sge->synth)
         return;
     auto s = sge->synth;
     if (s->patchid < 0 || s->patchid >= (int)s->storage.patch_list.size())
@@ -972,15 +1026,42 @@ void PerformanceView::setActive(bool active)
     else
     {
         stopTimer();
+        // Leaving Perform mode hides this whole view, so release held notes and drop
+        // text focus before the hidden children stop receiving mouse-up events.
+        keyboard.releaseAllNotes();
+        browser.unfocusSearch();
+        restoreKeyboardAfterSave = false;
+        if (saveDialog.isVisible())
+            saveDialog.close();
     }
 }
 
 void PerformanceView::timerCallback() { syncFromSynth(); }
 
+void PerformanceView::updateStepperLabels()
+{
+    if (compactStepperLabels)
+    {
+        octaveLabel.setText(displayedOctave == 0 ? juce::String("Oct 0")
+                                                  : juce::String::formatted("Oct %+d", displayedOctave),
+                            juce::dontSendNotification);
+        voicesLabel.setText("V " + juce::String(displayedVoices), juce::dontSendNotification);
+    }
+    else
+    {
+        octaveLabel.setText(displayedOctave == 0
+                                ? juce::String("Oct\n0")
+                                : juce::String::formatted("Oct\n%+d", displayedOctave),
+                            juce::dontSendNotification);
+        voicesLabel.setText("Voices\n" + juce::String(displayedVoices),
+                            juce::dontSendNotification);
+    }
+}
+
 void PerformanceView::syncFromSynth()
 {
     auto sge = getSGE();
-    if (!sge)
+    if (!sge || !sge->synth)
         return;
     auto synth = sge->synth;
     auto &storage = synth->storage;
@@ -994,7 +1075,9 @@ void PerformanceView::syncFromSynth()
     }
 
     int pid = synth->patchid;
-    if (pid != lastPatchId || patch.name != lastPatchName || patch.category != lastPatchCategory)
+    const bool patchMetaChanged =
+        patch.name != lastPatchName || patch.category != lastPatchCategory;
+    if (pid != lastPatchId || patchMetaChanged)
     {
         lastPatchId = pid;
         lastPatchName = patch.name;
@@ -1002,11 +1085,22 @@ void PerformanceView::syncFromSynth()
         patchNameLabel.setText(patch.name, juce::dontSendNotification);
         patchCategoryLabel.setText(patch.category, juce::dontSendNotification);
         browser.setCurrentPatch(pid);
+        // A save can rename or move the current patch without changing patchid. The
+        // browser keeps its own row labels, so refresh them instead of relying on
+        // setCurrentPatch(), which correctly ignores an unchanged id.
+        if (patchMetaChanged)
+            browser.refreshPatches();
     }
 
-    bool fav = pid >= 0 && pid < (int)storage.patch_list.size() && storage.patch_list[pid].isFavorite;
-    favButton.setToggleState(fav, juce::dontSendNotification);
-    favButton.setEnabled(pid >= 0 && pid < (int)storage.patch_list.size());
+    const bool hasPatch = pid >= 0 && pid < (int)storage.patch_list.size();
+    const bool hasPatches = !storage.patch_list.empty();
+    favButton.setToggleState(hasPatch && storage.patch_list[pid].isFavorite,
+                             juce::dontSendNotification);
+    favButton.setEnabled(hasPatch);
+    prevButton.setEnabled(hasPatches);
+    nextButton.setEnabled(hasPatches);
+    randomButton.setEnabled(hasPatches);
+    saveButton.setEnabled(true);
 
     int scene = sge->getCurrentScene();
     sceneA.setToggleState(scene == 0, juce::dontSendNotification);
@@ -1021,15 +1115,17 @@ void PerformanceView::syncFromSynth()
 
     {
         auto &sc = patch.scene[juce::jlimit(0, n_scenes - 1, scene)];
-        playModeButton.setButtonText(playModeShortName(sc.polymode.val.i));
+        auto modeName = juce::String(playModeShortName(sc.polymode.val.i));
+        if (playModeButton.getButtonText() != modeName)
+            playModeButton.setButtonText(modeName);
         auto oct = sc.octave.val.i;
-        octaveLabel.setText(oct == 0 ? juce::String("Oct\n0") : juce::String::formatted("Oct\n%+d", oct),
-                            juce::dontSendNotification);
+        displayedOctave = oct;
         octaveDownButton.setEnabled(oct > sc.octave.val_min.i);
         octaveUpButton.setEnabled(oct < sc.octave.val_max.i);
 
         auto &pl = patch.polylimit;
-        voicesLabel.setText("Voices\n" + juce::String(pl.val.i), juce::dontSendNotification);
+        displayedVoices = pl.val.i;
+        updateStepperLabels();
         voicesDownButton.setEnabled(pl.val.i > pl.val_min.i);
         voicesUpButton.setEnabled(pl.val.i < pl.val_max.i);
     }
@@ -1123,6 +1219,8 @@ void PerformanceView::setBrowserOpen(bool open)
 {
     browserOpen = open;
     browser.setShowCloseButton(isNarrow());
+    if (!open)
+        browser.unfocusSearch();
     resized();
     repaint(); // the title highlight shows while the browser is open
 }
@@ -1169,12 +1267,25 @@ void PerformanceView::paint(juce::Graphics &g)
 
 void PerformanceView::resized()
 {
-    auto r = getLocalBounds().reduced(gap);
+    auto local = getLocalBounds();
+    if (local.getWidth() <= 0 || local.getHeight() <= 0)
+        return;
+    auto r = local.reduced(gap);
+    if (r.getWidth() <= 0 || r.getHeight() <= 0)
+        return;
     bool narrow = isNarrow();
 
     // --- Top bar
+    // Touch targets stay at least 40dp high. On phones the side buttons narrow a little
+    // so the patch title keeps readable width instead of collapsing to a few pixels.
     {
-        auto top = r.removeFromTop(topBarHeight - gap);
+        auto top = r.removeFromTop(juce::jmin(topBarHeight - gap, r.getHeight()));
+        const bool tightBar = getWidth() < 780;
+        const int iconW = tightBar ? 42 : 48;
+        const int navW = tightBar ? 44 : 50;
+        const int keysW = tightBar ? 58 : 68;
+        const int helpW = tightBar ? 40 : 44;
+
         auto place = [&top](juce::Component &c, int w, bool fromRight = false) {
             auto b = fromRight ? top.removeFromRight(w) : top.removeFromLeft(w);
             c.setBounds(b);
@@ -1184,16 +1295,16 @@ void PerformanceView::resized()
                 top.removeFromLeft(gap);
         };
 
-        place(exitButton, 48);
+        place(exitButton, iconW);
         // Random sits on the left, away from the favorite star
-        place(randomButton, 48);
-        place(keysButton, 76);
-        place(helpButton, 44, true);
-        place(optionsButton, 48, true);
-        place(saveButton, 48, true);
-        place(favButton, 48, true);
-        place(nextButton, 56, true);
-        place(prevButton, 56);
+        place(randomButton, iconW);
+        place(keysButton, keysW);
+        place(helpButton, helpW, true);
+        place(optionsButton, iconW, true);
+        place(saveButton, iconW, true);
+        place(favButton, iconW, true);
+        place(nextButton, navW, true);
+        place(prevButton, navW);
 
         auto label = top;
         patchTitleArea = label;
@@ -1208,12 +1319,14 @@ void PerformanceView::resized()
     bool compactForKeyboard = false;
     if (keyboardOpen)
     {
-        int kh = juce::jlimit(148, 264, (int)(r.getHeight() * 0.38f));
+        int kh = juce::jlimit(128, 264, juce::roundToInt(r.getHeight() * 0.40f));
+        // Always leave room for at least a compact row of controls above the keys.
+        kh = juce::jmin(kh, juce::jmax(64, r.getHeight() - 100));
         auto kb = r.removeFromBottom(kh);
         r.removeFromBottom(gap);
         keyboard.setBounds(kb);
-        // Below this height the full controls cannot coexist with a playable keyboard
-        compactForKeyboard = r.getHeight() < 380;
+        // Below this height only the core performance row and the keys fit comfortably.
+        compactForKeyboard = r.getHeight() < 300;
     }
 
     // --- Browser
@@ -1228,66 +1341,102 @@ void PerformanceView::resized()
     else
     {
         browser.setVisible(true);
-        auto bw = juce::jlimit(360, 560, (int)(r.getWidth() * 0.4f));
+        auto bw = juce::jlimit(360, 560, (int)(r.getWidth() * 0.38f));
         browser.setBounds(controls.removeFromLeft(bw));
         controls.removeFromLeft(gap);
     }
 
     // --- Controls: [master | scene] / [amp eg | filter eg] / [macros] / [fx]
     // On short screens the envelopes share a tabbed panel with the macros instead.
-    auto h = controls.getHeight();
+    auto h = juce::jmax(0, controls.getHeight());
     envelopesInOwnRow = h >= 600 && !compactForKeyboard;
 
-    auto rowA = controls.removeFromTop(compactForKeyboard
-                                           ? h
-                                           : (int)(h * (envelopesInOwnRow ? 0.34f : 0.42f)));
-    controls.removeFromTop(gap);
+    int rowAH = compactForKeyboard
+                    ? h
+                    : juce::jmax(88, juce::roundToInt(h * (envelopesInOwnRow ? 0.34f : 0.42f)));
+    rowAH = juce::jmin(rowAH, controls.getHeight());
+    auto rowA = controls.removeFromTop(rowAH);
+    if (!compactForKeyboard && controls.getHeight() > 0)
+        controls.removeFromTop(gap);
     juce::Rectangle<int> rowEg;
     if (envelopesInOwnRow)
     {
-        rowEg = controls.removeFromTop((int)(h * 0.24f));
-        controls.removeFromTop(gap);
+        rowEg = controls.removeFromTop(juce::jmax(48, (int)(h * 0.24f)));
+        if (controls.getHeight() > 0)
+            controls.removeFromTop(gap);
     }
-    // FX sits along the bottom, below the macros / envelopes
+    // FX sits along the bottom, below the macros / envelopes. Size the row so even a
+    // full sixteen-slot patch with two rows of FX toggles gets usable touch targets.
     juce::Rectangle<int> rowB, rowC;
     if (!compactForKeyboard)
     {
-        rowB = controls.removeFromBottom(juce::jlimit(
-            56, envelopesInOwnRow ? 88 : 96,
-            (int)(h * (envelopesInOwnRow ? 0.13f : 0.18f))));
-        controls.removeFromBottom(gap);
+        int fxRows = fxToggles.size() > 8 ? 2 : 1;
+        int fxNeeded = 12 + fxRows * 30 + (fxRows - 1) * 4;
+        int rowBH = juce::jlimit(72, 104, juce::jmax(72, fxNeeded));
+        rowBH = juce::jmin(rowBH, juce::jmax(48, controls.getHeight() - 56));
+        rowB = controls.removeFromBottom(rowBH);
+        if (controls.getHeight() > 0)
+            controls.removeFromBottom(gap);
         rowC = controls;
     }
 
-    masterVolume->setBounds(rowA.removeFromLeft(72));
-    rowA.removeFromLeft(gap);
+    const int masterW = rowA.getHeight() < 132 ? 58 : 72;
+    masterVolume->setBounds(rowA.removeFromLeft(masterW));
+    if (rowA.getWidth() > 0)
+        rowA.removeFromLeft(gap);
 
     // Row A holds three inline panels: SCENE (A/B, scene mode, volume), FILTER (F1/F2,
-    // cutoff, reso) and MISC (drive, porta, play mode, octave)
+    // cutoff, reso) and MISC (drive, porta, play mode, octave, voices)
     {
-        constexpr int pad = 8, titleH = 12, faderW = 56, tabW = 44;
         auto r = rowA;
-        // When tall enough, play mode and octave sit under the MISC knobs instead of beside
-        bool tall = r.getHeight() - 2 * pad - titleH >= 150;
-        int sceneColW = juce::jlimit(110, 170, r.getWidth() / 6);
-        // Wide enough for "Voices" between its - and + buttons
-        int miscColW = tall ? 0 : juce::jlimit(100, 124, r.getWidth() / 7);
-        int fixed = 3 * 2 * pad + 2 * gap + (sceneColW + gap + faderW) + (tabW + gap) +
-                    (tall ? 0 : miscColW + gap);
-        int kw = juce::jmax(40, (r.getWidth() - fixed) / 4);
+        const bool shortPanel = r.getHeight() < 132;
+        const int pad = shortPanel ? 6 : 8;
+        const int titleH = 12;
+        const int faderW = shortPanel ? 44 : 56;
+        const int tabW = shortPanel ? 34 : 44;
+
+        int sceneColW = juce::jlimit(shortPanel ? 86 : 104, 170, r.getWidth() / 6);
+        int miscColW = juce::jlimit(shortPanel ? 84 : 98, 124, r.getWidth() / 7);
+        auto fixedWidth = [&]() {
+            return 6 * pad + 5 * gap + sceneColW + faderW + tabW + miscColW;
+        };
+        // On very narrow split-screen widths, trim the fixed columns before the knob
+        // columns can run past the right edge. Hoisting kw with a hard minimum could
+        // previously push the MISC panel's controls off the view.
+        while (fixedWidth() + 4 * 24 > r.getWidth() && (sceneColW > 64 || miscColW > 68))
+        {
+            if (sceneColW >= miscColW && sceneColW > 64)
+                --sceneColW;
+            else if (miscColW > 68)
+                --miscColW;
+            else
+                --sceneColW;
+        }
+        const int kw = juce::jmax(12, (r.getWidth() - fixedWidth()) / 4);
 
         sceneArea = r.removeFromLeft(2 * pad + sceneColW + gap + faderW);
-        r.removeFromLeft(gap);
+        if (r.getWidth() > 0)
+            r.removeFromLeft(gap);
         filterArea = r.removeFromLeft(2 * pad + tabW + gap + 2 * kw);
-        r.removeFromLeft(gap);
+        if (r.getWidth() > 0)
+            r.removeFromLeft(gap);
         miscArea = r;
 
-        auto content = [](juce::Rectangle<int> a) {
+        auto content = [pad, titleH](juce::Rectangle<int> a) {
+            if (a.getWidth() <= 2 * pad || a.getHeight() <= 2 * pad)
+                return juce::Rectangle<int>();
             a = a.reduced(pad);
-            a.removeFromTop(titleH);
+            if (a.getHeight() > 0)
+                a.removeFromTop(titleH);
             return a;
         };
         auto twoKnobs = [](juce::Rectangle<int> c, PerfControl &a, PerfControl &b) {
+            if (c.getWidth() <= 4 || c.getHeight() <= 0)
+            {
+                a.setBounds({});
+                b.setBounds({});
+                return;
+            }
             auto w = c.getWidth() / 2;
             a.setBounds(c.removeFromLeft(w).reduced(2, 0));
             b.setBounds(c.reduced(2, 0));
@@ -1296,12 +1445,15 @@ void PerformanceView::resized()
         {
             auto c = content(sceneArea);
             sceneVolume->setBounds(c.removeFromRight(faderW));
-            c.removeFromRight(gap);
-            auto ab = c.removeFromTop(juce::jmin(44, (c.getHeight() - 4) / 3));
-            sceneA.setBounds(ab.removeFromLeft(ab.getWidth() / 2 - 2));
-            ab.removeFromLeft(4);
+            if (c.getWidth() > 0)
+                c.removeFromRight(gap);
+            auto ab = c.removeFromTop(juce::jmin(44, juce::jmax(0, (c.getHeight() - 4) / 3)));
+            sceneA.setBounds(ab.removeFromLeft(juce::jmax(0, ab.getWidth() / 2 - 2)));
+            if (ab.getWidth() > 0)
+                ab.removeFromLeft(4);
             sceneB.setBounds(ab);
-            c.removeFromTop(4);
+            if (c.getHeight() > 0)
+                c.removeFromTop(4);
             sceneMode->setBounds(c);
         }
 
@@ -1309,83 +1461,85 @@ void PerformanceView::resized()
             auto c = content(filterArea);
             auto tab = c.removeFromLeft(tabW);
             filterTab->setBounds(tab.withSizeKeepingCentre(tabW, juce::jmin(tab.getHeight(), 100)));
-            c.removeFromLeft(gap);
+            if (c.getWidth() > 0)
+                c.removeFromLeft(gap);
             twoKnobs(c, *sceneControls[0], *sceneControls[1]);
         }
 
         {
             auto c = content(miscArea);
-            juce::Rectangle<int> settings;
-            if (tall)
-            {
-                settings = c.removeFromBottom(2 * 40 + 4);
-                c.removeFromBottom(gap);
-            }
-            else
-            {
-                settings = c.removeFromRight(miscColW);
+            auto settings = c.removeFromRight(miscColW);
+            if (c.getWidth() > 0)
                 c.removeFromRight(gap);
-            }
             twoKnobs(c, *sceneControls[2], *sceneControls[3]);
 
-            auto stepper = [](juce::Rectangle<int> a, juce::Component &down, juce::Component &label,
-                              juce::Component &up) {
-                auto stepW = juce::jmin(38, (int)(a.getWidth() * 0.3f));
-                down.setBounds(a.removeFromLeft(stepW));
-                up.setBounds(a.removeFromRight(stepW));
+            const int stepW = juce::jlimit(20, 32, (int)(miscColW * 0.30f));
+            auto stepper = [stepW](juce::Rectangle<int> a, juce::Component &down,
+                                   juce::Component &label, juce::Component &up) {
+                if (a.getWidth() <= 0 || a.getHeight() <= 0)
+                {
+                    down.setBounds({});
+                    label.setBounds({});
+                    up.setBounds({});
+                    return;
+                }
+                auto w = juce::jmin(stepW, a.getWidth() / 3);
+                down.setBounds(a.removeFromLeft(w));
+                up.setBounds(a.removeFromRight(w));
                 label.setBounds(a);
             };
-            if (tall)
+
+            // Side column: play mode, octave and voices stacked vertically. This keeps
+            // the Drive and Portamento knobs as large as the row height allows on every
+            // screen size, instead of stealing vertical room for the settings.
+            const int rowH = juce::jmax(0, (settings.getHeight() - 8) / 3);
+            playModeButton.setBounds(settings.removeFromTop(rowH));
+            if (settings.getHeight() > 0)
+                settings.removeFromTop(4);
+            stepper(settings.removeFromTop(rowH), octaveDownButton, octaveLabel, octaveUpButton);
+            if (settings.getHeight() > 0)
+                settings.removeFromTop(4);
+            stepper(settings, voicesDownButton, voicesLabel, voicesUpButton);
+
+            const bool singleLine = rowH < 32 || (miscColW - 2 * stepW) < 46;
+            if (singleLine != compactStepperLabels)
             {
-                // Play mode across the top, octave and voices side by side below
-                playModeButton.setBounds(settings.removeFromTop((settings.getHeight() - 4) / 2));
-                settings.removeFromTop(4);
-                auto half = (settings.getWidth() - gap) / 2;
-                stepper(settings.removeFromLeft(half), octaveDownButton, octaveLabel,
-                        octaveUpButton);
-                settings.removeFromLeft(gap);
-                stepper(settings, voicesDownButton, voicesLabel, voicesUpButton);
-            }
-            else
-            {
-                // Stacked in the side column: play mode, octave, voices
-                auto rowH = (settings.getHeight() - 8) / 3;
-                playModeButton.setBounds(settings.removeFromTop(rowH));
-                settings.removeFromTop(4);
-                stepper(settings.removeFromTop(rowH), octaveDownButton, octaveLabel,
-                        octaveUpButton);
-                settings.removeFromTop(4);
-                stepper(settings, voicesDownButton, voicesLabel, voicesUpButton);
+                compactStepperLabels = singleLine;
+                updateStepperLabels();
             }
         }
     }
 
     fxArea = rowB;
     fxToggleArea = {};
-    fxBypass->setVisible(!compactForKeyboard);
-    if (!compactForKeyboard)
+    fxBypass->setVisible(!compactForKeyboard && !rowB.isEmpty());
+    if (!compactForKeyboard && !rowB.isEmpty())
     {
         auto f = rowB.reduced(8, 6);
-        f.removeFromLeft(26); // panel title
-        fxBypass->setBounds(f.removeFromLeft(juce::jlimit(160, 220, f.getWidth() / 4)));
-        f.removeFromLeft(gap * 2);
+        if (f.getWidth() > 26)
+            f.removeFromLeft(26); // panel title
+        auto bypassW = juce::jlimit(168, 220, f.getWidth() / 4);
+        fxBypass->setBounds(f.removeFromLeft(bypassW));
+        if (f.getWidth() > 0)
+            f.removeFromLeft(gap * 2);
         fxToggleArea = f;
 
         for (auto &t : fxToggles)
             t->setVisible(true);
         int n = (int)fxToggles.size();
-        if (n > 0)
+        if (n > 0 && f.getWidth() > 0 && f.getHeight() > 0)
         {
-            int cols = juce::jlimit(1, n, f.getWidth() / 68);
-            int rows = (n + cols - 1) / cols;
-            cols = (n + rows - 1) / rows;
-            int bw = juce::jmin(110, (f.getWidth() - (cols - 1) * 4) / cols);
-            int bh = (f.getHeight() - (rows - 1) * 4) / rows;
+            // Up to 8 active slots fit one row; larger racks use two balanced rows.
+            int rows = n > 8 ? 2 : 1;
+            int cols = (n + rows - 1) / rows;
+            int bw = juce::jmin(140, juce::jmax(1, (f.getWidth() - (cols - 1) * 4) / cols));
+            int bh = juce::jmax(1, juce::jmin(48, (f.getHeight() - (rows - 1) * 4) / rows));
+            int gridH = rows * bh + (rows - 1) * 4;
+            int y0 = f.getY() + juce::jmax(0, (f.getHeight() - gridH) / 2);
             for (int i = 0; i < n; ++i)
             {
                 int c = i % cols, row = i / cols;
-                fxToggles[i]->setBounds(f.getX() + c * (bw + 4), f.getY() + row * (bh + 4), bw,
-                                        bh);
+                fxToggles[i]->setBounds(f.getX() + c * (bw + 4), y0 + row * (bh + 4), bw, bh);
             }
         }
     }
@@ -1393,11 +1547,11 @@ void PerformanceView::resized()
     auto layoutRow = [](std::vector<std::unique_ptr<PerfControl>> &ctls, juce::Rectangle<int> a,
                         int maxW) {
         int n = (int)ctls.size();
-        int cw = juce::jmin(maxW, a.getWidth() / juce::jmax(1, n));
+        int cw = juce::jmax(0, juce::jmin(maxW, a.getWidth() / juce::jmax(1, n)));
         for (auto &c : ctls)
         {
             c->setVisible(true);
-            c->setBounds(a.removeFromLeft(cw).reduced(2, 0));
+            c->setBounds(a.removeFromLeft(cw).reduced(cw > 4 ? 2 : 0, 0));
         }
     };
     auto hideAll = [](std::vector<std::unique_ptr<PerfControl>> &ctls) {
@@ -1424,9 +1578,11 @@ void PerformanceView::resized()
         // Split the envelope row in proportion to the number of knobs in each panel
         auto total = (float)(ampEg.size() + filterEg.size());
         // Filter EG first, then Amp EG, as in the full UI
-        filterEgArea =
-            rowEg.removeFromLeft((int)((rowEg.getWidth() - gap) * filterEg.size() / total));
-        rowEg.removeFromLeft(gap);
+        filterEgArea = rowEg.removeFromLeft(juce::jmax(
+            0, (int)((float)juce::jmax(0, rowEg.getWidth() - gap) * (float)filterEg.size() /
+                     total)));
+        if (rowEg.getWidth() > 0)
+            rowEg.removeFromLeft(gap);
         ampEgArea = rowEg;
 
         auto content = [](juce::Rectangle<int> a) {
@@ -1439,11 +1595,11 @@ void PerformanceView::resized()
 
         auto m = content(rowC);
         int n = (int)macros.size();
-        int cw = m.getWidth() / juce::jmax(1, n);
+        int cw = juce::jmax(0, m.getWidth() / juce::jmax(1, n));
         for (auto &c : macros)
         {
             c->setVisible(true);
-            c->setBounds(m.removeFromLeft(cw).reduced(4, 0));
+            c->setBounds(m.removeFromLeft(cw).reduced(cw > 8 ? 4 : 0, 0));
         }
     }
     else
@@ -1452,25 +1608,35 @@ void PerformanceView::resized()
         filterEgArea = {};
 
         auto m = rowC.reduced(8);
-        lowerPage->setBounds(m.removeFromLeft(juce::jlimit(84, 110, m.getWidth() / 8)));
-        m.removeFromLeft(gap * 2);
+        if (m.getWidth() > 0 && m.getHeight() > 0)
+        {
+            lowerPage->setBounds(m.removeFromLeft(juce::jlimit(84, 110, m.getWidth() / 8)));
+            m.removeFromLeft(gap * 2);
+        }
+        else
+        {
+            lowerPage->setBounds({});
+        }
 
         hideAll(macros);
         hideAll(ampEg);
         hideAll(filterEg);
 
-        if (lowerPageIdx == pageAmpEg)
-            layoutRow(ampEg, m, 160);
-        else if (lowerPageIdx == pageFilterEg)
-            layoutRow(filterEg, m, 160);
-        else
+        if (m.getWidth() > 0 && m.getHeight() > 0)
         {
-            int n = (int)macros.size();
-            int cw = m.getWidth() / juce::jmax(1, n);
-            for (auto &c : macros)
+            if (lowerPageIdx == pageAmpEg)
+                layoutRow(ampEg, m, 160);
+            else if (lowerPageIdx == pageFilterEg)
+                layoutRow(filterEg, m, 160);
+            else
             {
-                c->setVisible(true);
-                c->setBounds(m.removeFromLeft(cw).reduced(4, 0));
+                int n = (int)macros.size();
+                int cw = juce::jmax(0, m.getWidth() / juce::jmax(1, n));
+                for (auto &c : macros)
+                {
+                    c->setVisible(true);
+                    c->setBounds(m.removeFromLeft(cw).reduced(cw > 8 ? 4 : 0, 0));
+                }
             }
         }
     }

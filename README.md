@@ -2,41 +2,68 @@
 
 This repository is a fork of [vicwomg/surge-ios-android](https://github.com/vicwomg/surge-ios-android) rebased onto current upstream Surge XT.
 
-The Android app is the **complete Surge XT codebase wrapped in an APK as-is**: the full C++/JUCE synthesizer engine and the complete Surge XT user interface (all oscillators, filters, modulators, effects, wavetables, patch browser, editors and settings) are compiled natively for `arm64-v8a` with the NDK and bundled with all factory patches, wavetables and skins. It is not a remake, a reimplementation, or a subset of the synth; the APK ships the real `libsurge-xt_Standalone.so` built from the upstream Surge XT sources in this repository.
+The Android app is the **complete Surge XT codebase wrapped in an APK as-is**: the full C++/JUCE synthesizer engine and the complete Surge XT user interface (all oscillators, filters, modulators, effects, wavetables, patch browser, editors and settings) are compiled natively for `arm64-v8a` with the NDK and bundled with the factory patches, wavetables, skins and other factory content from `resources/data`. It is not a remake, a reimplementation, or a subset of the synth; the APK ships the real `libsurge-xt_Standalone.so` built from the upstream Surge XT sources in this repository.
 
 Since Surge XT is built on JUCE, it has very good compatibility with mobile platforms and required a few tweaks to get it working properly on touch screens.
 
-**Please note** I am not affililated with the Surge Synth Team in any way. Surge XT's GPLv3 licensing prohibits distribution in any kind of App Store or Google Play Store.
+**Please note** I am not affiliated with the Surge Synth Team in any way. Surge XT's GPLv3 licensing prohibits distribution in any kind of App Store or Google Play Store.
 
-The main work done to make this functional:
+## Android
 
-- Add iOS/Android handling to the cmake system and incompatible libraries (luajit replaced by vendored PUC-Rio Lua 5.2 on Android)
-- Handle factory presets bundling and APK zip extraction of assets for Android
-- Handle persistent storage of user settings and patches to mobile app data paths
-- Expose JUCE audio "Options" button to mobile UI layer
-- Open directly into the full Surge XT editor on Android; the complete interface is pannable and zoomable on touch screens
+- **Full editor opens by default.** The app runs the complete Surge XT editor (all oscillators, filters, modulators, effects, wavetable/Lua editors, patch browser and settings), built natively for `arm64-v8a`.
+- **Docked on-screen piano.** A large multi-touch piano sits below the full editor (open by default, toggle with **keys**): independent fingers, glissando drags, velocity from touch height, pitch-bend and mod wheels, octave shift and sustain hold. No MIDI keyboard is required.
+- **Optional Perform view.** Tap **perform** for a simplified full-screen view with a patch browser, macros, envelopes, filter, FX toggles, voice limit and the same on-screen piano. Tap the exit button to return to the full editor.
+- **Touch controls for the full editor.** Two-finger pan, `+` / `-` / `fit` zoom buttons and long-press context menus (~0.75 s). Audio and MIDI settings are under **Options**. The screen stays on while the app is open.
+- **Factory content bundled in the APK.** On first launch, and whenever the bundled content changes, the app extracts `resources/data` into private app storage. This takes a while on first launch; let it finish before playing.
+- **No special permissions.** The app does not request microphone, storage or MIDI permissions.
+- **Android builds use PUC-Rio Lua 5.2** instead of LuaJIT, because LuaJIT has no Android build.
 
-Beyond that, there were some quality of life enhancements:
+### Requirements
 
-- Force landscape mode, handle proper zooming to fit screen
-- Allow right-click and sub-menu access via long press
-- Scroll/pan the UI with two-finger swiping
-- zoom -/+, and "fit to screen" to cram the extensive UI in smaller screens (iPad/Tablets are usable best-fit, Phones need scrolling)
-- Fix some issues rendering the Virtual Keyboard
-- Keep screen on while app is running
-- Large on-screen multi-touch piano docked below the full editor on Android (open by default, toggle with **Keys**): per-finger notes, glissando drags, velocity from touch height, pitch-bend and mod wheels, octave shift and sustain hold - no MIDI keyboard required
-- Optional touch-first Perform view (tap **perform**): full-screen patch browser, macros, envelopes, filter, FX toggles and voice limit, with the same on-screen piano
+- Android 10 (API 29) or newer on an `arm64-v8a` (64-bit ARM) device. There is no 32-bit, x86 or x86_64 APK.
+- About 1.5 GB free space for the installed APK and first-launch factory data extraction.
+- The APK is a standalone app; it does not provide VST3/CLAP/AU plugins.
+
+### Install and upgrade
+
+1. Download `SurgeXT-Android-<version>-arm64-v8a.apk` from [Releases](https://github.com/shahroodazerov-stack/surge-android/releases) (or build it yourself, see [Building for Android](#building-for-android)).
+2. Allow "install unknown apps" for your browser or file manager when prompted.
+3. Open the APK and install it. Android only accepts an update when the installed and new APK use the same signing key. The default release APK is debug-signed, and debug keys can differ between builds. If Android reports a signature mismatch, uninstall the old build first; uninstalling deletes app storage, so copy user patches elsewhere first. Build and sign releases with the same keystore for future in-place upgrades.
+4. On first launch, keep the app open while it extracts the bundled factory content.
+
+### Android storage
+
+- **Factory content** is extracted to app-private storage under `SurgeXTData` (normally `/data/user/0/com.shahroodazerov.surgext/files/SurgeXTData`). It is managed by the app and refreshed when the bundled content changes.
+- **User patches, favorites, settings and saved audio setup** live in app-specific external storage, normally `/storage/emulated/0/Android/data/com.shahroodazerov.surgext/files/Surge XT`. This folder is removed if you uninstall the app, so copy patches elsewhere before uninstalling. User data from older internal-storage layouts is migrated automatically on launch.
+- No broad storage permission is needed for either location.
+
+### Verification
+
+Each release asset includes a matching `.apk.sha256` file. To inspect a locally built or downloaded APK (ABI, native library, bundled assets, 16 KB page alignment, signature, package/version, size and SHA-256), run:
+
+```bash
+./scripts/verify_android_apk.sh path/to/SurgeXT-Android-2.0-arm64-v8a.apk
+```
+
+The script uses `zipalign` and `apksigner` from the Android SDK build-tools when `ANDROID_HOME` is set or the tools are on `PATH`.
+
+### Known limits
+
+- The full editor is a dense desktop-sized interface. On phones, expect to use the docked piano, zoom/pan and Perform view; the complete UI needs scrolling on small screens.
+- Audio performance depends on the device. If audio crackles, lower **Voices** in the MISC panel and/or increase the audio buffer size in **Options**.
+- The release build is signed with the debug keystore for sideloading and testing unless you configure your own signing key with the `SURGE_RELEASE_*` variables. Use the same keystore for every release you want to install as an in-place upgrade; never commit keystores or passwords. Surge XT is GPLv3 and is not distributed through Google Play.
+- First-launch extraction writes all bundled factory data before the app is ready. This is normally a one-time delay; later launches reuse the extracted copy.
 
 For devs:
 **iOS Build Instructions:** Xcode build instructions are included in the original documentation below. The `.ipa` file can be generated with `create_ipa_build.sh`.
-**Android Build Instructions:** See [Building for Android](#building-for-android). Prebuilt APKs are attached to the [Releases](https://github.com/shahroodazerov-stack/surge-android/releases) page when available, or built from the `android` branch.
+**Android Build Instructions:** See [Building for Android](#building-for-android) and [doc/ANDROID.md](doc/ANDROID.md). Prebuilt APKs are attached to the [Releases](https://github.com/shahroodazerov-stack/surge-android/releases) page when available, or built from the `android` branch. Pushing to `android` or a tag matching `android-v*` runs the [Android release APK](.github/workflows/android-release.yml) workflow, which publishes a GitHub Release with the APK and its `.sha256` (pushing `android` updates the `android-v<version>.0` release, for example `android-v2.0.0` for version 2.0).
 
 Installation:
 
 Go to the releases section of this repo: [Latest Release](https://github.com/shahroodazerov-stack/surge-android/releases/latest)
 
 - iOS: installing the .ipa to a device requres signing it with a personal developer account, 3rd-party signing service, or sideloading methods (altstore, sidestore)
-- Android: installing the .apk is straightforward. Download to the device and click to install
+- Android: download the arm64 APK from the [Releases](https://github.com/shahroodazerov-stack/surge-android/releases) page and open it on the device to install. See [Install and upgrade](#install-and-upgrade) above.
 
 # Surge XT
 
@@ -287,30 +314,48 @@ To build a fat binary on a Mac, simply add the following CMake argument to your 
 ### Building for Android
 
 Surge XT can be compiled as a standalone Android app from the checked-in Android Studio project in `android/`. Open that
-directory as the Android Studio project, not the repository root.
+directory as the Android Studio project, not the repository root. Detailed prerequisites, command-line builds,
+troubleshooting and CI notes are in [doc/ANDROID.md](doc/ANDROID.md).
+
+Host requirements:
+
+- JDK 21 (for example Eclipse Temurin 21).
+- Android SDK Platform 36, build-tools 36.0.0 and CMake 3.22.1.
+- Android NDK `28.2.13676358`.
+- `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) pointing at the SDK.
+- Git submodules initialized (`git submodule update --init --recursive`).
+- Linux or macOS host. Windows hosts can use the same Gradle project with an Android SDK/NDK installation.
+
+The NDK build compiles the full Surge XT engine and UI for `arm64-v8a` and can take a long time with LTO enabled.
+Make sure the host has plenty of free disk space (the build tree plus the ~500 MB factory asset staging area).
 
 To get started on a fresh clone:
 
-1. Install Android Studio.
-2. In Android Studio's SDK Manager, install Android SDK Platform 36, CMake 3.22.1, and NDK `28.2.13676358`.
-3. Make sure Java 21 is available. The Gradle project includes a daemon toolchain configuration for Java 21, but Android Studio can also provide a compatible JDK.
-4. Run `git submodule update --init --recursive` from the repository root.
-5. Open `android/` in Android Studio and let Gradle sync.
-6. Build or run the `app` configuration on an arm64 Android device or arm64 emulator.
+1. Install Android Studio or the Android SDK command-line tools, then install SDK Platform 36, build-tools 36.0.0,
+   CMake 3.22.1 and NDK `28.2.13676358` (for example with
+   `sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"`).
+2. Make sure Java 21 is available (`JAVA_HOME` or the Android Studio bundled JDK). The Gradle project also declares a
+   Java 21 daemon toolchain.
+3. Run `git submodule update --init --recursive` from the repository root.
+4. Open `android/` in Android Studio and let Gradle sync, or build from the command line.
 
-To build from the command line, use either the repository helper:
+Build the release APK with the repository helper:
 
 ```bash
-./create_apk_build.sh
+JAVA_HOME=/path/to/jdk-21 ANDROID_HOME=/path/to/android-sdk ./create_apk_build.sh
 ```
 
-or run Gradle directly:
+Or run Gradle directly:
 
 ```bash
 cd android
 ./gradlew :app:assembleDebug
 ./gradlew :app:assembleRelease
 ```
+
+On hosts where the JVM prints container cgroup warnings that confuse AGP's `jlink --version` probe, set
+`JAVA_TOOL_OPTIONS="-Xlog:os+container=off"`. On memory-constrained hosts, pass a smaller Gradle heap such as
+`-Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"` and reduce `-Dorg.gradle.workers.max`.
 
 The APKs are written to:
 
@@ -319,18 +364,26 @@ android/app/build/outputs/apk/debug/app-debug.apk
 android/app/build/outputs/apk/release/app-release.apk
 ```
 
+Verify a built APK before installing or sharing it:
+
+```bash
+./scripts/verify_android_apk.sh android/app/build/outputs/apk/release/app-release.apk
+```
+
 The Android project builds the `surge-xt_Standalone` CMake target for `arm64-v8a` only. During the Gradle build,
 `resources/data` is staged into generated Android assets and stamped with a content hash, so you do not need to copy
 factory presets into `android/app/src/main/assets` by hand. On first launch, and whenever the asset stamp changes, the app
 extracts the bundled Surge data into its private app files directory. Android builds use the vendored PUC-Rio Lua 5.2
 backend (`-DSURGE_LUA_IMPL=puc`) because LuaJIT does not support Android.
 
-Typical host requirements: JDK 21, Android SDK Platform 36, build-tools 36.0.0, NDK 28.2.13676358, CMake 3.22.1, and
-`ANDROID_HOME` pointing at the SDK. If the host JVM prints container cgroup warnings that confuse AGP's `jlink --version`
-probe, build with `JAVA_TOOL_OPTIONS="-Xlog:os+container=off"`.
+The release build is configured for local testing and sideloading with the debug keystore. For distribution outside a
+local device or emulator install, replace that with your own Android signing configuration. Never commit private keys or
+keystore passwords to the repository.
 
-The release build is currently configured for local testing and debug signing. For distribution outside a local device or
-emulator install, replace that with a real Android signing configuration.
+GitHub Actions builds the release APK on `ubuntu-latest` for pushes to the `android` branch and tags matching
+`android-v*` (see `.github/workflows/android-release.yml`). Tags publish the APK and `.apk.sha256` to a GitHub Release;
+other runs upload the APK as a workflow artifact. The workflow installs JDK 21, Android SDK Platform 36, build-tools
+36.0.0, NDK `28.2.13676358` and CMake 3.22.1, then runs the same verification script before uploading.
 
 ### Building for iOS
 

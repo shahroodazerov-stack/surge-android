@@ -1,0 +1,8 @@
+<resources>
+    <!-- Android 12+ system splash screen: black background with the Surge icon. -->
+    <style name="Theme.SurgeXT" parent="@style/Base.Theme.SurgeXT">
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/black</item>
+    </style>
+</resources>

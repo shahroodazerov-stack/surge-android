@@ -39,6 +39,7 @@
 #include <sstream>
 #include <cstdlib>
 #include <fstream>
+#include <system_error>
 
 #include "UserDefaults.h"
 #include "version.h"
@@ -106,10 +107,14 @@ void migrateLegacyAndroidUserData(const fs::path &target)
     auto marker = target / ".migrated-from-internal-storage";
     std::error_code ec;
 
-    if (!fs::is_directory(legacy, ec) || fs::exists(marker, ec) ||
-        fs::equivalent(legacy, target, ec))
+    if (!fs::is_directory(legacy, ec) || ec || fs::exists(marker, ec))
         return;
 
+    // equivalent() requires both paths to exist, so only ask once target exists.
+    if (fs::is_directory(target, ec) && !ec && fs::equivalent(legacy, target, ec))
+        return;
+
+    ec.clear();
     fs::create_directories(target, ec);
     if (ec)
         return;
@@ -497,10 +502,6 @@ SurgeStorage::SurgeStorage(const SurgeStorage::SurgeStorageConfig &config) : oth
 
     initializeUserDataPaths();
 
-    userDefaultsProvider = std::make_unique<Surge::Storage::UserDefaultsProvider>(
-        userDataPath, "SurgeXT", Surge::Storage::defaultKeyToString,
-        [this](auto &a, auto &b) { reportError(a, b); });
-
     extraThirdPartyWavetablesPath = config.extraThirdPartyWavetablesPath;
     extraUserWavetablesPath = config.extraUsersWavetablesPath;
 
@@ -508,6 +509,13 @@ SurgeStorage::SurgeStorage(const SurgeStorage::SurgeStorageConfig &config) : oth
     {
         createUserDirectory();
     }
+
+    // Create the defaults provider after createUserDirectory(): on Android the
+    // directory setup can fall back from external to internal storage and change
+    // userDataPath, and the provider must point at the final directory.
+    userDefaultsProvider = std::make_unique<Surge::Storage::UserDefaultsProvider>(
+        userDataPath, "SurgeXT", Surge::Storage::defaultKeyToString,
+        [this](auto &a, auto &b) { reportError(a, b); });
 
     // TIXML requires a newline at end.
     std::string cxmlData;
@@ -774,21 +782,36 @@ void SurgeStorage::initializeUserDataPaths()
 
 void SurgeStorage::createUserDirectory()
 {
-    auto p = userDataPath;
-    auto needToBuild = false;
-    if (!fs::is_directory(p) || !fs::is_directory(userPatchesPath))
+    const auto userDirectories = {userDataPath,
+                                  userDefaultFilePath,
+                                  userPatchesPath,
+                                  userPatchesMidiProgramChangePath,
+                                  userWavetablesPath,
+                                  userIRsPath,
+                                  userWavetablesExportPath,
+                                  userWavetableScriptsPath,
+                                  userFXPath,
+                                  userFXChainPath,
+                                  userMidiMappingsPath,
+                                  userModulatorSettingsPath,
+                                  userSkinsPath,
+                                  userBackupsPath};
+
+    bool needToBuild = false;
+    for (const auto &s : userDirectories)
     {
-        needToBuild = true;
+        std::error_code ec;
+        if (!fs::is_directory(s, ec) || ec)
+        {
+            needToBuild = true;
+            break;
+        }
     }
 
     if (needToBuild)
     {
-        try
-        {
-            for (auto &s :
-                 {userDataPath, userDefaultFilePath, userPatchesPath, userWavetablesPath,
-                  userModulatorSettingsPath, userFXPath, userFXChainPath, userWavetablesExportPath,
-                  userWavetableScriptsPath, userSkinsPath, userMidiMappingsPath})
+        auto createDirectories = [this](const auto &directories) {
+            for (const auto &s : directories)
                 fs::create_directories(s);
 
             userDataPathValid = true;
@@ -801,6 +824,11 @@ void SurgeStorage::createUserDirectory()
                     of << rd << std::endl;
                 of.close();
             }
+        };
+
+        try
+        {
+            createDirectories(userDirectories);
         }
         catch (const fs::filesystem_error &e)
         {
@@ -812,12 +840,21 @@ void SurgeStorage::createUserDirectory()
                 auto fallback = getAndroidInternalFilesPath() / ".Surge Synth Team" / "Surge XT";
                 userDataPath = fallback;
                 initializeUserDataPaths();
-                for (auto &s :
-                     {userDataPath, userDefaultFilePath, userPatchesPath, userWavetablesPath,
-                      userModulatorSettingsPath, userFXPath, userFXChainPath, userWavetablesExportPath,
-                      userWavetableScriptsPath, userSkinsPath, userMidiMappingsPath})
-                    fs::create_directories(s);
-                userDataPathValid = true;
+                const auto fallbackDirectories = {userDataPath,
+                                                  userDefaultFilePath,
+                                                  userPatchesPath,
+                                                  userPatchesMidiProgramChangePath,
+                                                  userWavetablesPath,
+                                                  userIRsPath,
+                                                  userWavetablesExportPath,
+                                                  userWavetableScriptsPath,
+                                                  userFXPath,
+                                                  userFXChainPath,
+                                                  userMidiMappingsPath,
+                                                  userModulatorSettingsPath,
+                                                  userSkinsPath,
+                                                  userBackupsPath};
+                createDirectories(fallbackDirectories);
             }
             catch (...)
             {

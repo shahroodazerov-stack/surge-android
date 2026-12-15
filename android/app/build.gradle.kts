@@ -72,6 +72,44 @@ val stageSurgeAssets by tasks.registering(StageSurgeAssetsTask::class) {
     outputDir.set(generatedSurgeAssetsRoot)
 }
 
+// Optional real release signing. Supply all four values through Gradle properties
+// (surge.release.storeFile, surge.release.storePassword, surge.release.keyAlias,
+// surge.release.keyPassword) or environment variables (SURGE_RELEASE_STORE_FILE,
+// SURGE_RELEASE_STORE_PASSWORD, SURGE_RELEASE_KEY_ALIAS, SURGE_RELEASE_KEY_PASSWORD).
+// Without a complete configuration the release build stays debug-signed for sideloading.
+val releaseStoreFilePath = providers.gradleProperty("surge.release.storeFile").orNull
+    ?: providers.environmentVariable("SURGE_RELEASE_STORE_FILE").orNull
+val releaseStoreFile = releaseStoreFilePath
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.let { path ->
+        val moduleRelative = project.file(path)
+        if (moduleRelative.exists()) moduleRelative else rootProject.file(path).takeIf { it.exists() }
+    }
+val releaseStorePassword = providers.gradleProperty("surge.release.storePassword").orNull
+    ?: providers.environmentVariable("SURGE_RELEASE_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.gradleProperty("surge.release.keyAlias").orNull
+    ?: providers.environmentVariable("SURGE_RELEASE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.gradleProperty("surge.release.keyPassword").orNull
+    ?: providers.environmentVariable("SURGE_RELEASE_KEY_PASSWORD").orNull
+
+val releaseSigningReady = releaseStoreFile != null &&
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
+if (!releaseSigningReady &&
+    listOf(releaseStoreFilePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+        .any { !it.isNullOrEmpty() }
+) {
+    logger.warn(
+        "Surge XT: incomplete release signing configuration; falling back to debug signing. " +
+            "Set SURGE_RELEASE_STORE_FILE, SURGE_RELEASE_STORE_PASSWORD, SURGE_RELEASE_KEY_ALIAS " +
+            "and SURGE_RELEASE_KEY_PASSWORD (or the matching surge.release.* Gradle properties) " +
+            "to sign the APK with a release keystore."
+    )
+}
+
 android {
     namespace = "com.shahroodazerov.surgext"
     compileSdk = 36
@@ -99,19 +137,29 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = requireNotNull(releaseStoreFile)
+                storePassword = releaseStorePassword.orEmpty()
+                keyAlias = releaseKeyAlias.orEmpty()
+                keyPassword = releaseKeyPassword.orEmpty()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseSigningReady) "release" else "debug")
             externalNativeBuild {
                 cmake {
                     // Gradle defaults release builds to RelWithDebInfo, whose -O2 comes after
-                    // (and overrides) the -O3 below. Build as Release so the DSP is fully optimized.
-                    // CMake's own LTO switch adds -fuse-ld=gold, which the NDK no longer ships;
-                    // -flto below already gives LTO through the default lld linker.
+                    // (and overrides) the -O3 in the top-level CMakeLists.txt. Build as Release
+                    // so the DSP is fully optimized. The Android optimization and thin-LTO
+                    // flags live in the top-level CMakeLists.txt only; CMake's own LTO
+                    // switch (ENABLE_LTO) would try to use the removed gold linker.
                     arguments("-DCMAKE_BUILD_TYPE=Release", "-DENABLE_LTO=OFF")
-                    cppFlags("-O3", "-fomit-frame-pointer", "-flto")
                 }
             }
         }
@@ -119,6 +167,15 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    packaging {
+        jniLibs {
+            // Keep native libraries uncompressed and page-aligned in the APK. This is
+            // required for 16 KB page-size devices (Android 15+) and avoids extraction
+            // of the large Surge XT shared library at install time.
+            useLegacyPackaging = false
+        }
     }
 
     externalNativeBuild {

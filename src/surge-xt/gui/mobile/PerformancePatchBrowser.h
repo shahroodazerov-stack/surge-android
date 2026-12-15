@@ -72,10 +72,14 @@ class PerformancePatchBrowser : public juce::Component
     // Re-filters the patch column (e.g. after favorites changed).
     void refreshPatches();
 
+    // Drops text focus (and the Android soft keyboard) from the search field.
+    void unfocusSearch();
+
     size_t getBuiltPatchCount() const { return builtPatchCount; }
 
     void resized() override;
     void paint(juce::Graphics &g) override;
+    void visibilityChanged() override;
 
     static constexpr int rowHeight = 46;
 

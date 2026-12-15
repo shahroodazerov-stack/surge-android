@@ -45,6 +45,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import java.io.File;
 
 //==============================================================================
@@ -55,7 +57,8 @@ public class JuceActivity   extends Activity
 
     private void setupDirectories()
     {
-        try {
+        try
+        {
             // Internal files directory holds factory assets (SurgeXTData)
             android.system.Os.setenv("HOME", getFilesDir().getAbsolutePath(), true);
 
@@ -72,16 +75,31 @@ public class JuceActivity   extends Activity
 
                 android.system.Os.setenv("SURGE_EXTERNAL_DIR", extDir.getAbsolutePath(), true);
             }
-        } catch (Exception e) {
+        } catch (Exception e)
+        {
             e.printStackTrace();
         }
     }
 
+    @SuppressWarnings ("deprecation")
     private void initEdgeToEdge()
     {
-        if (Build.VERSION.SDK_INT < 35)
+        Window window = getWindow();
+
+        // A synth should stay awake while it is on screen. This flag needs no permission.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
         {
-            View decorView = getWindow().getDecorView();
+            WindowManager.LayoutParams attrs = window.getAttributes();
+            attrs.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(attrs);
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+        {
+            View decorView = window.getDecorView();
 
             final int flags = Build.VERSION.SDK_INT < 30
                     ? (  SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -93,14 +111,14 @@ public class JuceActivity   extends Activity
         }
 
         if (30 <= Build.VERSION.SDK_INT)
-            getWindow().setDecorFitsSystemWindows (false);
+            window.setDecorFitsSystemWindows (false);
 
         if (29 <= Build.VERSION.SDK_INT)
         {
             if (Build.VERSION.SDK_INT < 35)
-                getWindow().setStatusBarContrastEnforced (false);
+                window.setStatusBarContrastEnforced (false);
 
-            getWindow().setNavigationBarContrastEnforced (false);
+            window.setNavigationBarContrastEnforced (false);
         }
     }
 

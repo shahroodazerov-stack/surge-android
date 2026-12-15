@@ -113,3 +113,6 @@ installer-tmp/
 .junie/
 .claude/
 .env
+
+# Local release APK outputs
+dist/

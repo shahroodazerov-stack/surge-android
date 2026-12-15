@@ -20,7 +20,6 @@
 
 #include <functional>
 #include <map>
-#include <string>
 #include <vector>
 
 namespace Surge
@@ -31,10 +30,12 @@ namespace Mobile
 /*
  * A large, multi-touch piano keyboard with pitch-bend and mod wheels, built for phones
  * and tablets. Every finger is tracked independently, dragging a finger glides between
- * notes, and the vertical touch position within a key sets velocity.
+ * notes, and the vertical touch position within a key sets velocity (tapping higher on a
+ * key is softer, tapping lower is louder).
  *
- * It deliberately has no dependency on the rest of the GUI: the Perform view routes
- * its callbacks into SurgeSynthProcessor's UI-to-audio MIDI queue.
+ * It deliberately has no dependency on the rest of the GUI: the Perform view and the
+ * docked full-editor keyboard route its callbacks into SurgeSynthProcessor's UI-to-audio
+ * MIDI queue.
  */
 class TouchKeyboard : public juce::Component
 {
@@ -50,19 +51,21 @@ class TouchKeyboard : public juce::Component
 
     void paint(juce::Graphics &g) override;
     void resized() override;
+    void visibilityChanged() override;
 
     void mouseDown(const juce::MouseEvent &e) override;
     void mouseDrag(const juce::MouseEvent &e) override;
     void mouseUp(const juce::MouseEvent &e) override;
     void mouseExit(const juce::MouseEvent &e) override;
 
-    // Release every held note (e.g. when the page is hidden or the patch changes).
+    // Release every held note, lift the sustain pedal and recenter pitch bend.
     void releaseAllNotes();
 
+    // baseOctave is the octave of the leftmost C key, from -1 (C-1, MIDI 0) to 9 (C9, MIDI 120).
     void setBaseOctave(int octave);
     int getBaseOctave() const { return baseOctave; }
 
-    // Number of octaves currently visible, based on width.
+    // Number of octaves currently visible, based on width (1..5).
     int getVisibleOctaves() const { return visibleOctaves; }
 
   private:
@@ -88,19 +91,19 @@ class TouchKeyboard : public juce::Component
     {
         Zone zone{Zone::none};
         int note{-1};
-        bool pressed{false};
     };
 
     void rebuildKeys();
     void layoutControls();
     Zone zoneAt(juce::Point<float> p) const;
-    int noteAt(juce::Point<float> p) const;
+    const Key *keyAt(juce::Point<float> p) const;
     float velocityAt(juce::Point<float> p, const juce::Rectangle<float> &keyArea) const;
     void startNote(int source, int note, float velocity);
     void stopNote(int source);
     void updateKeyTarget(int source, juce::Point<float> p);
     void setPitchFromY(float y);
     void setModFromY(float y);
+    void resetPitchBend();
     void drawKey(juce::Graphics &g, const Key &k) const;
 
     std::vector<Key> keys;
@@ -115,10 +118,6 @@ class TouchKeyboard : public juce::Component
 
     juce::Rectangle<float> wheelPanel, pitchArea, modArea, topStrip, keyArea;
     juce::Rectangle<float> octaveDownRect, octaveLabelRect, octaveUpRect, sustainRect;
-
-    static constexpr int wheelPanelWidth = 92;
-    static constexpr int topStripHeight = 38;
-    static constexpr float minWhiteKeyWidth = 40.f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TouchKeyboard)
 };

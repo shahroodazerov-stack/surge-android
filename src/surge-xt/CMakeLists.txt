@@ -290,6 +290,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "Android")
       gui/mobile/TouchKeyboard.cpp
     )
     target_compile_definitions(${PROJECT_NAME}_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+      # Android 15+ devices can use 16 KB memory pages. NDK r28 aligns shared
+      # libraries to 16 KB by default; keep the flags explicit for older NDKs and
+      # hide static archive symbols (Lua, SQLite, zstd, sst-*) as on desktop.
+      target_link_options(${PROJECT_NAME}_Standalone PRIVATE
+        "-Wl,-z,max-page-size=16384"
+        "-Wl,-z,common-page-size=16384"
+        "-Wl,--exclude-libs,ALL"
+      )
+    endif()
   endif()
 
   if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
